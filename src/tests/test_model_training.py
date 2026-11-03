@@ -340,6 +340,42 @@ class ModelTrainingTests(unittest.TestCase):
         label = Path(dataset["path"]) / "labels" / "train" / f"{frame['frameId']}.txt"
         self.assertEqual(label.read_text(encoding="ascii"), "")
 
+    def test_catalog_excludes_all_duplicate_codes_and_recovers_on_refresh(self) -> None:
+        service = ModelTrainingService(
+            state_root=self.root / "duplicate-api-state", api_token="secret", shop_id=1,
+            live_client=_LiveClient(), catalog_client=_CatalogClient(),
+            assets_root=Path(__file__).resolve().parent.parent / "model_training_ui",
+        )
+        routes = {route.path: route.endpoint for route in service.router().routes}
+        unique = {"id": 42, "code": "unique", "name": "Unique product"}
+        oil = _CatalogClient().products()[0]
+        service.store.replace_products(1, [oil, unique])
+        catalog = [oil, unique, {**oil, "id": 43, "code": " oil-1l ", "name": "Conflicting oil"}]
+        with patch.object(service.catalog_client, "products", return_value=catalog):
+            with self.assertLogs("model_training.api", level="WARNING") as logs:
+                result = routes["/model-training/api/products"](Response())
+            self.assertIn("ModelTrainingService.load_current_products", logs.output[0])
+            self.assertEqual(result["count"], 1)
+            self.assertEqual([p["code"] for p in result["products"]], ["unique"])
+            self.assertEqual(result["duplicateProductCodes"], ["oil-1l"])
+            self.assertEqual(result["excludedProductCount"], 2)
+            self.assertIn("oil-1l", result["warning"])
+            with self.assertRaisesRegex(ValueError, "Unknown active product"):
+                service.store.create_session(shop_id=1, product_code="oil-1l")
+            # Historical identities are retained, but are not selectable.
+            self.assertEqual(len(service.store.list_products(active_only=False)), 2)
+        with patch.object(service.catalog_client, "products", return_value=[oil, oil]):
+            result = routes["/model-training/api/products/refresh"]("Bearer secret")
+            self.assertEqual(result["products"], [])
+            self.assertEqual(result["excludedProductCount"], 2)
+            self.assertIsNotNone(result["warning"])
+        with patch.object(service.catalog_client, "products", return_value=[oil, unique]):
+            result = routes["/model-training/api/products/refresh"]("Bearer secret")
+            self.assertEqual(result["count"], 2)
+            self.assertIsNone(result["warning"])
+            self.assertEqual(result["duplicateProductCodes"], [])
+            self.assertEqual(result["excludedProductCount"], 0)
+
     def test_api_requires_auth_and_refreshes_products(self) -> None:
         service = ModelTrainingService(
             state_root=self.root / "api-state",
@@ -383,6 +419,8 @@ class ModelTrainingTests(unittest.TestCase):
         page = (ui_root / "index.html").read_text(encoding="utf-8")
         script = (ui_root / "model-training.js").read_text(encoding="utf-8")
         self.assertIn('id="product-search"', page)
+        self.assertIn('id="catalog-warning"', page)
+        self.assertIn('el["catalog-warning"].textContent = products.warning || ""', script)
         self.assertIn("function renderProducts()", script)
         self.assertIn('item.barCode', script)
         self.assertIn("function restoreCameraSelection()", script)

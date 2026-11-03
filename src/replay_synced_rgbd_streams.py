@@ -1,4 +1,5 @@
 import argparse
+from pipeline.rotating_artifact import RotatingArtifact
 from pipeline.camera_logging import camera_log_fields
 import csv
 import json
@@ -114,7 +115,7 @@ class VisitPlaneState:
 
 
 class ReplayArtifactWriter:
-    def __init__(self, output_dir: Path | None) -> None:
+    def __init__(self, output_dir: Path | None, *, diagnostic_max_bytes: int = 0) -> None:
         self.output_dir = output_dir
         self.track_evidence_file = None
         self.visit_decisions_file = None
@@ -123,8 +124,12 @@ class ReplayArtifactWriter:
         if output_dir is None:
             return
         output_dir.mkdir(parents=True, exist_ok=True)
-        self.track_evidence_file = (output_dir / "track_visit_evidence.jsonl").open("w", encoding="utf-8")
-        self.visit_decisions_file = (output_dir / "visit_decisions.jsonl").open("w", encoding="utf-8")
+        def diagnostic_file(name: str):
+            path = output_dir / name
+            return (RotatingArtifact(path, max_bytes=diagnostic_max_bytes)
+                    if diagnostic_max_bytes else path.open("w", encoding="utf-8"))
+        self.track_evidence_file = diagnostic_file("track_visit_evidence.jsonl")
+        self.visit_decisions_file = diagnostic_file("visit_decisions.jsonl")
         self.entrance_events_file = (output_dir / "entrance_events.jsonl").open("w", encoding="utf-8")
 
     @property

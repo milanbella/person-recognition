@@ -2916,7 +2916,7 @@ def main() -> None:
             stale_seconds=args.shop_api_shelf_stale_seconds,
             heartbeat_seconds=args.shop_api_shelf_heartbeat_seconds,
         )
-    artifact_writer = ReplayArtifactWriter(args.output_dir)
+    artifact_writer = ReplayArtifactWriter(args.output_dir, diagnostic_max_bytes=25 * 1024 * 1024)
     write_live_config(artifact_writer=artifact_writer, args=args, camera_roles=camera_roles)
     if artifact_writer.enabled:
         print(f"Writing live artifacts to {artifact_writer.output_dir}")

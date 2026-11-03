@@ -15,12 +15,14 @@ class WorldStateStore:
     """Coalesced SQLite persistence for the live system-belief projection."""
 
     REVISION_BLOCK_SIZE = 1_000_000
+    CHANGE_HISTORY_LIMIT = 100_000
 
     def __init__(self, db_path: Path, *, flush_interval_seconds: float = 0.35) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.flush_interval_seconds = flush_interval_seconds
         self.process_instance_id = str(uuid.uuid4())
+        self._last_history_prune = 0.0
         self._initialize()
         self._condition = threading.Condition()
         self._pending_snapshot: dict[str, Any] | None = None
@@ -385,6 +387,9 @@ class WorldStateStore:
                     self._write_snapshot(snapshot, changes)
                 elif changes:
                     self._write_changes(changes)
+                if time.monotonic() - self._last_history_prune >= 60:
+                    self.prune_change_history()
+                    self._last_history_prune = time.monotonic()
                 with self._condition:
                     self._writer_busy = False
                     self._condition.notify_all()
@@ -394,6 +399,29 @@ class WorldStateStore:
             with self._condition:
                 self._writer_busy = False
                 self._condition.notify_all()
+
+    def prune_change_history(self, *, keep: int = CHANGE_HISTORY_LIMIT, batch: int = 10_000) -> int:
+        """Bound diagnostic history only; current projections and business events stay intact.
+
+        Small transactions reuse freed pages without blocking live inference for
+        a full database vacuum. Offline maintenance compacts existing large DBs.
+        """
+        if keep < 1 or batch < 1:
+            raise ValueError("History retention and batch size must be positive")
+        with self._connection() as connection:
+            boundary = connection.execute(
+                "SELECT change_id FROM world_state_changes ORDER BY change_id DESC LIMIT 1 OFFSET ?",
+                (keep - 1,),
+            ).fetchone()
+            if boundary is None:
+                return 0
+            result = connection.execute(
+                "DELETE FROM world_state_changes WHERE change_id IN "
+                "(SELECT change_id FROM world_state_changes WHERE change_id < ? "
+                "ORDER BY change_id LIMIT ?)",
+                (boundary[0], batch),
+            )
+            return result.rowcount
 
     def _write_snapshot(
         self,

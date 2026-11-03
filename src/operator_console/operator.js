@@ -14,6 +14,10 @@
     worldState: null,
     shelfSync: null,
     productCameraEvidence: null,
+    cameraProductEvidence: null,
+    cameraProductsReceivedAt: 0,
+    cameraProductsPending: false,
+    lastCameraProductsPollAt: 0,
     selectedProductCamera: null,
     frozenProductCameras: new Map(),
     productFreezePending: new Set(),
@@ -35,6 +39,11 @@
   };
 
   const el = (id) => document.getElementById(id);
+  el("show-camera-products").checked = localStorage.getItem("shopCameraProductBoxes") === "true";
+  el("show-camera-products").addEventListener("change", () => {
+    localStorage.setItem("shopCameraProductBoxes", String(el("show-camera-products").checked));
+    drawOverlay();
+  });
   const annotationButtons = [...document.querySelectorAll("[data-annotation]")];
   const physicalButtons = [...document.querySelectorAll("[data-physical]")];
   const OBSERVATION_GRACE_MILLISECONDS = 2500;
@@ -188,6 +197,8 @@
     app.selectedCamera = cameraId;
     app.selectedObservation = null;
     app.observationPayload = null;
+    renderCameraProducts();
+    drawOverlay();
     app.recentObservations.clear();
     renderCameras();
     renderSelected();
@@ -305,6 +316,8 @@
 
   async function pollObservation() {
     if (app.selectedCamera === null) return;
+    if (Date.now() - app.lastCameraProductsPollAt >= 1000) void pollCameraProducts();
+    renderCameraProducts();
     try {
       const payload = await api(`/observer-cameras/${app.selectedCamera}/observations`);
       app.observationPayload = payload;
@@ -372,6 +385,54 @@
       button.disabled = false;
     }
   });
+
+  async function pollCameraProducts() {
+    if (app.cameraProductsPending) return;
+    app.cameraProductsPending = true;
+    app.lastCameraProductsPollAt = Date.now();
+    try {
+      app.cameraProductEvidence = await api("/product-observations/cameras");
+      app.cameraProductsReceivedAt = Date.now();
+    } catch (_) {
+      app.cameraProductEvidence = null;
+    } finally {
+      app.cameraProductsPending = false;
+      renderCameraProducts();
+      drawOverlay();
+    }
+  }
+
+  function currentCameraProducts() {
+    const camera = app.cameraProductEvidence?.cameras?.find(
+      (item) => item.cameraIndex === app.selectedCamera
+    );
+    if (!camera?.cropAvailable || camera.freshness !== "current") return null;
+    const age = camera.ageMilliseconds + Math.max(0, Date.now() - app.cameraProductsReceivedAt);
+    return age <= camera.maxAgeMilliseconds ? camera : null;
+  }
+
+  function renderCameraProducts() {
+    const camera = currentCameraProducts();
+    const summary = el("camera-products-summary");
+    if (!camera) {
+      summary.textContent = "Products: no fresh detections available.";
+      return;
+    }
+    const products = (camera.candidates || []).map(
+      (item) => `${item.label} (${Math.round(item.score * 100)}%)`
+    );
+    summary.textContent = `Camera ${camera.cameraIndex + 1} products: ${products.join(", ") || "none detected"}`
+      + ` | ${camera.scope === "full_frame" ? "full frame" : `track ${camera.trackId}, visit ${camera.visitId ?? "unknown"}`} | frame ${camera.rgbSequenceNumber}`;
+  }
+
+  function productFrameBox(candidate, crop) {
+    const box = candidate.boundingBoxInCrop;
+    if (!box || !crop) return null;
+    const values = [box.x1, box.y1, box.x2, box.y2, crop.x1, crop.y1];
+    if (!values.every(Number.isFinite) || box.x2 <= box.x1 || box.y2 <= box.y1) return null;
+    return {x1: crop.x1 + box.x1, y1: crop.y1 + box.y1,
+      x2: crop.x1 + box.x2, y2: crop.y1 + box.y2};
+  }
 
   function drawOverlay() {
     const canvas = el("observation-overlay");
@@ -457,6 +518,32 @@
         });
       }
     });
+    drawCameraProducts(context, geometry);
+  }
+
+  function drawCameraProducts(context, geometry) {
+    if (!el("show-camera-products").checked) return;
+    const camera = currentCameraProducts();
+    if (!camera) return;
+    const {scale, offsetX, offsetY} = geometry;
+    context.save();
+    context.strokeStyle = "#4ddfff";
+    context.lineWidth = 2;
+    context.setLineDash([5, 3]);
+    context.font = "700 13px Bahnschrift, sans-serif";
+    (camera.candidates || []).forEach((candidate) => {
+      const box = productFrameBox(candidate, camera.cropBox);
+      if (!box) return;
+      const x = offsetX + box.x1 * scale;
+      const y = offsetY + box.y1 * scale;
+      context.strokeRect(x, y, (box.x2 - box.x1) * scale, (box.y2 - box.y1) * scale);
+      const label = `${candidate.label} ${Math.round(candidate.score * 100)}%`;
+      context.fillStyle = "rgba(0, 25, 35, .9)";
+      context.fillRect(x, y, context.measureText(label).width + 12, 22);
+      context.fillStyle = "#4ddfff";
+      context.fillText(label, x + 6, y + 16);
+    });
+    context.restore();
   }
 
   async function pollShelfRegions(cameraIndex) {

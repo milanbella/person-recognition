@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
 import shutil
 import threading
 import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -13,6 +15,9 @@ from model_training.capture import CaptureRegistrar
 from model_training.clients import LiveServiceClient, ShopCatalogClient
 from model_training.exporter import YoloDatasetExporter
 from model_training.store import ModelTrainingStore
+
+
+logger = logging.getLogger(__name__)
 
 
 class ModelTrainingService:
@@ -95,9 +100,26 @@ class ModelTrainingService:
             try:
                 with self._mutation_lock:
                     products = self.catalog_client.products()
+                    code_counts = Counter(str(item.get("code") or "").strip() for item in products)
+                    duplicate_codes = sorted(code for code, count in code_counts.items() if code and count > 1)
+                    duplicate_set = set(duplicate_codes)
+                    excluded_count = sum(code_counts[code] for code in duplicate_codes)
+                    warning = None
+                    if duplicate_codes:
+                        warning = (
+                            f"Excluded {excluded_count} catalog products with duplicate codes: "
+                            f"{', '.join(duplicate_codes)}. All products sharing these codes were excluded; "
+                            "other products remain available. Correct the codes in aishopS and reconnect."
+                        )
+                        logger.warning("ModelTrainingService.load_current_products shop_id=%s: %s", self.shop_id, warning)
+                        products = [item for item in products if str(item.get("code") or "").strip() not in duplicate_set]
                     # Retain identities for session creation/export, never as an offline fallback.
                     count = self.store.replace_products(self.shop_id, products)
-                    return {"count": count, "products": self.store.list_products()}
+                    return {
+                        "count": count, "products": self.store.list_products(),
+                        "warning": warning, "duplicateProductCodes": duplicate_codes,
+                        "excludedProductCount": excluded_count,
+                    }
             except (RuntimeError, ValueError) as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
 

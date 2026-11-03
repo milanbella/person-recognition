@@ -45,6 +45,11 @@
           <div id="frame-age" class="frame-age">No observation</div>
         </div>
         <div class="training-capture-actions">
+          <label><input id="show-camera-products" type="checkbox"> Show product boxes</label>
+          <span>Latest detections; boxes may lag live video.</span>
+        </div>
+        <p id="camera-products-summary" role="status">Products: waiting for detections.</p>
+        <div class="training-capture-actions">
           <button id="capture-training-image" class="button primary" disabled>Capture 4K</button>
           <span id="training-capture-status">Select an active camera.</span>
         </div>
@@ -190,6 +195,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status"></div>
-  <script src="/operator/assets/operator.js?v=person-photo-4"></script>
+  <script src="/operator/assets/operator.js?v=camera-products-1"></script>
 </body>
 </html>

@@ -1,11 +1,14 @@
 set -e
 
 LOCAL_DIR="/c/wi/luxonis/person-recognition/"
-REMOTE_USER="ovie1"
+REMOTE_USER="root"
 REMOTE_HOST="ovie"
-REMOTE_DIR="/home/ovie1/person-recognition/"
+REMOTE_DIR="/srv/system-files/person-recognition/app/"
 
 rsync -avz --delete \
+    -e 'ssh -o BatchMode=yes -i /c/wi/luxonis/ssh_root_ovie/ssh_root_ovie' \
+    --chown=ovie:ovie \
+    --exclude='models/' \
     --exclude='.git/' \
     --exclude='.gitignore' \
     --exclude='src/.venv' \

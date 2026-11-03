@@ -38,6 +38,8 @@ async function connect() {
   app.token = el.token.value.trim();
   localStorage.setItem("modelTrainingToken", app.token);
   app.products = [];
+  el["catalog-warning"].textContent = "";
+  el["catalog-warning"].hidden = true;
   renderProducts();
   el.connect.disabled = true;
   el.connect.textContent = "Loading...";
@@ -52,6 +54,8 @@ async function connect() {
       api("/model-training/api/products", {cache: "no-store"}), api("/model-training/api/cameras")
     ]);
     app.products = products.products;
+    el["catalog-warning"].textContent = products.warning || "";
+    el["catalog-warning"].hidden = !products.warning;
     renderProducts();
     renderSessionProducts();
     renderOptions(el.camera, cameras.cameras, item => item.cameraIndex, item => `Camera ${item.cameraNumber} - ${item.status}`);
