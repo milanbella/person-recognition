@@ -4,6 +4,7 @@ import hashlib
 import os
 import shutil
 import uuid
+import time
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -34,6 +35,7 @@ class CaptureRegistrar:
         *,
         capture_request_id: str,
     ) -> dict[str, Any]:
+        started = time.perf_counter()
         source_image = Path(str(capture["imagePath"])).resolve(strict=True)
         source_metadata = Path(str(capture["metadataPath"])).resolve(strict=True)
         if not source_image.is_file() or not source_metadata.is_file():
@@ -61,7 +63,7 @@ class CaptureRegistrar:
             created.append(proxy_path)
             _write_resized(image, thumbnail_path, 320, 180, quality=82)
             created.append(thumbnail_path)
-            return self.store.add_frame(
+            result = self.store.add_frame(
                 {
                     "frame_id": frame_id,
                     "capture_request_id": capture_request_id,
@@ -81,6 +83,9 @@ class CaptureRegistrar:
                     "perceptual_hash": _perceptual_hash(image),
                 }
             )
+            print(f"TRAINING_REGISTER_TIMING camera_number={int(capture['cameraIndex']) + 1} "
+                  f"total_ms={(time.perf_counter()-started)*1000:.0f}", flush=True)
+            return result
         except BaseException:
             for path in reversed(created):
                 path.unlink(missing_ok=True)

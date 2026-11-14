@@ -58,6 +58,7 @@ async function connect() {
     el["catalog-warning"].hidden = !products.warning;
     renderProducts();
     renderSessionProducts();
+    document.getElementById("collection-warning").hidden = !cameras.cameras.some(item => item.collectionMode);
     renderOptions(el.camera, cameras.cameras, item => item.cameraIndex, item => `Camera ${item.cameraNumber} - ${item.status}`);
     el.camera.dataset.items = JSON.stringify(cameras.cameras);
     restoreCameraSelection();
@@ -150,15 +151,19 @@ async function selectReviewSession(mode) {
   await loadQueue();
 }
 
+function productSearchText(value) {
+  return String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
+function productMatchesSearch(item, query) {
+  const normalized = productSearchText(query);
+  return [item.name, item.code, item.barCode].some(value => productSearchText(value).includes(normalized));
+}
+
 function renderProducts() {
   const selected = el.product.value;
-  const query = el["product-search"].value.trim().toLocaleLowerCase();
-  const matches = app.products.filter(item => {
-    if (!query) return true;
-    return [item.name, item.code, item.barCode]
-      .filter(value => value !== null && value !== undefined)
-      .some(value => String(value).toLocaleLowerCase().includes(query));
-  });
+  const query = el["product-search"].value;
+  const matches = app.products.filter(item => productMatchesSearch(item, query));
   renderOptions(el.product, matches, item => item.code, item => `${item.name} (${item.code})`);
   const placeholder = document.createElement("option");
   placeholder.value = ""; placeholder.textContent = "Select product while reviewing";
@@ -186,8 +191,8 @@ function restoreCameraSelection() {
 
 function renderSessionProducts() {
   const selected = el["session-product"].value;
-  const query = el["session-product-search"].value.trim().toLocaleLowerCase();
-  const matches = app.products.filter(item => [item.name, item.code, item.barCode].some(value => String(value || "").toLocaleLowerCase().includes(query)));
+  const query = el["session-product-search"].value;
+  const matches = app.products.filter(item => productMatchesSearch(item, query));
   renderOptions(el["session-product"], matches, item => item.code, item => item.name);
   const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Select product";
   el["session-product"].prepend(empty);
@@ -256,19 +261,22 @@ function renderSession() {
 }
 
 async function captureOne() {
-  if (!app.session) return;
+  if (!app.session || app.captureInFlight) return;
+  const session = app.session;
   app.captureInFlight = true;
   renderSession();
   try {
     status("Requesting native 4K still...");
-    const frame = await api(`/model-training/api/sessions/${app.session.sessionId}/captures`, { method: "POST", headers: authHeaders(true), body: JSON.stringify({cameraIndex: app.session.cameraIndex}) });
-    app.session.frameCount += 1; renderSession();
-    app.reviewMode = "working"; app.readOnly = false; app.reviewSessionId = app.session.sessionId;
-    await refreshSessionLists();
-    await loadQueue();
+    await api(`/model-training/api/sessions/${session.sessionId}/captures`, { method: "POST", headers: authHeaders(true), body: JSON.stringify({cameraIndex: session.cameraIndex}) });
+    if (app.session?.sessionId === session.sessionId) {
+      app.session.frameCount += 1;
+      app.reviewMode = "working"; app.readOnly = false; app.reviewSessionId = session.sessionId;
+    }
     status("Capture saved. Continue collecting or review later.");
   } catch (error) { status(error.message, true); }
   finally { app.captureInFlight = false; renderSession(); }
+  // Session lists and image downloads must not keep the shutter disabled.
+  void refreshQueueState();
 }
 
 async function loadQueue(preserveCurrent = false, pendingCount = null) {

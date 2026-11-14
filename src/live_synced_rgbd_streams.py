@@ -457,6 +457,8 @@ def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Live synchronized RGBD processing for multiple OAK cameras."
     )
+    parser.add_argument("--collection-mode", action="store_true",
+                        help="Capture-only mode: 720p preview and 4K stills; all recognition and shop events paused.")
     parser.add_argument(
         "--device-id",
         type=str,
@@ -2714,6 +2716,10 @@ def product_training_capture_context(
 
 def main() -> None:
     args = build_argparser().parse_args()
+    if args.collection_mode:
+        from pipeline.collection_mode import run_collection
+        run_collection(args, resolve_live_device)
+        return
     validate_operator_console_args(args)
     validate_person_photo_args(args)
     validate_product_interaction_args(args)

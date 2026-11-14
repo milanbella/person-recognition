@@ -16,6 +16,16 @@ from pipeline.shelf_regions import NormalizedPoint, ShelfRegion
 
 
 class MjpegStreamServerTests(unittest.TestCase):
+    def test_collection_mode_preserves_camera_order_and_warns_clients(self) -> None:
+        server = MjpegStreamServer(camera_device_ids=["b", "a"], collection_mode=True)
+        try:
+            cameras = server.camera_status_payload()["cameras"]
+            self.assertEqual([item["deviceId"] for item in cameras], ["b", "a"])
+            self.assertTrue(all(item["collectionMode"] for item in cameras))
+            self.assertTrue(all(item["status"] == "offline" for item in cameras))
+        finally:
+            server.stop()
+
     def setUp(self) -> None:
         self.server = MjpegStreamServer(
             camera_device_ids=["camera-a", "camera-b"],

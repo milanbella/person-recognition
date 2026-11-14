@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -65,6 +66,7 @@ class ProductTrainingCaptureService:
             self._camera_locks.setdefault(camera_index, threading.Lock())
 
     def capture(self, camera_index: int) -> dict[str, object]:
+        started = time.perf_counter()
         with self._condition:
             camera = self._cameras.get(camera_index)
             camera_lock = self._camera_locks.get(camera_index)
@@ -85,6 +87,7 @@ class ProductTrainingCaptureService:
                     f"Timed out waiting for camera {camera_index + 1} 4K frame."
                 )
             frame = frame_message.getCvFrame()
+            frame_ready = time.perf_counter()
             if frame is None or frame.size == 0:
                 raise RuntimeError(
                     f"Camera {camera_index + 1} returned an empty 4K frame."
@@ -105,6 +108,8 @@ class ProductTrainingCaptureService:
                 raise RuntimeError(
                     f"Could not encode camera {camera_index + 1} training frame."
                 )
+
+            encoded_at = time.perf_counter()
 
             captured_at = datetime.now(timezone.utc)
             captured_ms = int(captured_at.timestamp() * 1000)
@@ -143,6 +148,11 @@ class ProductTrainingCaptureService:
                 json.dumps(metadata, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
+            print(f"TRAINING_CAPTURE_TIMING camera_number={camera_index + 1} "
+                  f"wait_decode_ms={(frame_ready-started)*1000:.0f} "
+                  f"encode_ms={(encoded_at-frame_ready)*1000:.0f} "
+                  f"save_ms={(time.perf_counter()-encoded_at)*1000:.0f} "
+                  f"total_ms={(time.perf_counter()-started)*1000:.0f}", flush=True)
             return {
                 "cameraNumber": camera_index + 1,
                 "cameraIndex": camera_index,

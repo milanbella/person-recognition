@@ -72,6 +72,7 @@ class MjpegStreamServer:
         jpeg_quality: int = 70,
         camera_timeout_seconds: float = 3.0,
         enable_mjpeg_streaming: bool = True,
+        collection_mode: bool = False,
         world_state_db: Path | None = None,
         operator_state_db: Path | None = None,
         operator_runs_root: Path = Path("test-runs"),
@@ -110,6 +111,7 @@ class MjpegStreamServer:
         self.jpeg_quality = jpeg_quality
         self.camera_timeout_seconds = camera_timeout_seconds
         self.enable_mjpeg_streaming = enable_mjpeg_streaming
+        self.collection_mode = collection_mode
         self._cameras = {
             index: _CameraFrame(device_id=device_id, camera_role=camera_roles[index])
             for index, device_id in enumerate(camera_device_ids)
@@ -715,6 +717,9 @@ class MjpegStreamServer:
                         else "offline"
                     ),
                 })
+        if self.collection_mode:
+            for camera in cameras:
+                camera["collectionMode"] = True
         return {"cameras": cameras}
 
     def publish_observer_snapshot(
