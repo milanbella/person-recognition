@@ -147,6 +147,17 @@ def decode_end_to_end_product_output(
                 f"YOLO batch index {batch_index} is outside output shape {rows.shape}."
             )
         rows = rows[batch_index]
+    if (rows.ndim == 2 and rows.shape[1] != 6
+            and class_names and rows.shape[0] == 4 + len(class_names)
+            and set(class_names) == set(range(len(class_names)))):
+        # Raw YOLO head: pixel-space center/size followed by per-class scores.
+        ids = rows[4:].argmax(axis=0)
+        scores = rows[4:][ids, np.arange(rows.shape[1])]
+        keep = (scores >= score_threshold) & np.isfinite(rows[:4]).all(axis=0)
+        keep &= (rows[2] > 0) & (rows[3] > 0)
+        centers, sizes = rows[:2, keep].T, rows[2:4, keep].T
+        return (np.concatenate((centers - sizes / 2, centers + sizes / 2), axis=1),
+                scores[keep], ids[keep])
     if rows.ndim != 2 or rows.shape[1] != 6:
         raise ValueError(
             "Product model must return end-to-end rows "
