@@ -1286,7 +1286,7 @@
     table.className = "shelf-evidence-table";
     const head = document.createElement("thead");
     const heading = document.createElement("tr");
-    ["Shelf", "Camera", "Marker", "Distance", "Freshness"].forEach((label) => {
+    ["Shelf", "Camera", "Surface", "Distance", "Freshness"].forEach((label) => {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
@@ -1299,12 +1299,12 @@
       const selected = position
         && measurement.shelfId === position.shelfId
         && measurement.cameraIndex === position.cameraIndex
-        && measurement.markerId === position.markerId;
+        && measurement.surfaceIndex === position.surfaceIndex;
       if (selected) row.className = "selected-position";
       const values = [
         `Shelf ${measurement.shelfId}${selected ? " · selected" : ""}`,
         Number.isInteger(measurement.cameraIndex) ? `Camera ${measurement.cameraIndex + 1}` : "unknown",
-        measurement.markerId ?? "unknown",
+        Number.isInteger(measurement.surfaceIndex) ? measurement.surfaceIndex + 1 : "unknown",
         measurement.distanceMm == null ? "unknown" : `${Math.round(measurement.distanceMm)} mm`,
         measurement.freshness || "unknown",
       ];

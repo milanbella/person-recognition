@@ -10,7 +10,6 @@ from pipeline.shelf_config import (
 from pipeline.shelf_proximity import (
     ShelfCameraObservation,
     ShelfProximityCoordinator,
-    person_to_shelf_distance_mm,
 )
 
 
@@ -86,12 +85,6 @@ def _observation(
 
 
 class ShelfProximityTests(unittest.TestCase):
-    def test_distance_is_euclidean_3d(self) -> None:
-        self.assertEqual(
-            person_to_shelf_distance_mm((3, 4, 12), (0, 0, 0)),
-            13,
-        )
-
     def test_approach_event_uses_nearest_observation_marker(self) -> None:
         shelf = replace(_shelf(), marker_ids=(10, 13))
         coordinator = ShelfProximityCoordinator(replace(_config(), shelves=(shelf,)))

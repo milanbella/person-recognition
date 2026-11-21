@@ -308,7 +308,11 @@ class WorldStateProjector:
                     "distanceMm": observation.distance_mm,
                     "cameraIndex": snapshot.camera_index,
                     "deviceId": snapshot.device_id,
-                    "markerId": observation.marker_id,
+                    "markerId": None if observation.surface_match else observation.marker_id,
+                    "distanceSource": "calibrated_surface" if observation.surface_match else "legacy_anchor",
+                    "surfaceIndex": None if observation.surface_match is None else observation.surface_match.surface_index,
+                    "surfacePoint3dMm": None if observation.surface_match is None else observation.surface_match.point_3d_mm,
+                    "surfaceCell": None if observation.surface_match is None else {"column": observation.surface_match.cell_column, "row": observation.surface_match.cell_row},
                     "rgbSequenceNumber": snapshot.rgb_sequence_number,
                     "depthSequenceNumber": snapshot.depth_sequence_number,
                     "hostSyncedSeconds": snapshot.host_synced_seconds,
@@ -322,7 +326,7 @@ class WorldStateProjector:
                     "personDepthRoi": observation.person_depth_roi,
                     "personDepthAnchorPixel": observation.person_depth_anchor_px,
                     "personPoint3dMm": observation.person_point_3d_mm,
-                    "anchorPoint3dMm": observation.anchor.point_3d_mm,
+                    "anchorPoint3dMm": None if observation.anchor is None else observation.anchor.point_3d_mm,
                 }
             for definition in snapshot.shelves:
                 shelf = self._shelves.setdefault(definition.shelf_id, {})
@@ -331,7 +335,7 @@ class WorldStateProjector:
                     {
                         "shelfId": definition.shelf_id,
                         "label": definition.label,
-                        "markerIds": list(definition.all_marker_ids),
+                        "markerIds": [] if definition.shelf_id in snapshot.regions_by_shelf else list(definition.all_marker_ids),
                         "approachDistanceMm": definition.approach_distance_mm,
                         "departureDistanceMm": definition.departure_distance_mm,
                         "observedAtUnixMilliseconds": now_ms,
@@ -623,7 +627,7 @@ class WorldStateProjector:
                 key=lambda item: (
                     item["distanceMm"],
                     item["shelfId"],
-                    item.get("markerId", 0),
+                    item.get("markerId") or 0,
                     item.get("cameraIndex", 0),
                 ),
             )
@@ -635,7 +639,7 @@ class WorldStateProjector:
                 key=lambda item: (
                     item["distanceMm"],
                     item["shelfId"],
-                    item.get("markerId", 0),
+                    item.get("markerId") or 0,
                     item.get("cameraIndex", 0),
                 ),
             )

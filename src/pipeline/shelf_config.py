@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -49,7 +49,7 @@ class ShelfDefinition:
 
     @property
     def all_marker_ids(self) -> tuple[int, ...]:
-        return self.marker_ids or (self.marker_id,)
+        return self.marker_ids or ((self.marker_id,) if self.marker_id >= 0 else ())
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,7 @@ class ShelfWatchingConfig:
     marker_size_mm: float
     person_depth: ShelfPersonDepthConfig
     shelves: tuple[ShelfDefinition, ...]
+    defaults: ShelfDefaults = field(default_factory=ShelfDefaults)
 
     def shelf_by_id(self) -> dict[int, ShelfDefinition]:
         return {shelf.shelf_id: shelf for shelf in self.shelves}
@@ -256,7 +257,7 @@ def _resolved_shelf(
     if "shelfId" not in payload:
         raise ValueError(f"{field_name}.shelfId is required.")
     marker_fields = [field for field in ("markerId", "markerIds") if field in payload]
-    if not marker_fields:
+    if not marker_fields and schema_version != 3:
         raise ValueError(
             f"{field_name} requires either markerId or markerIds."
         )
@@ -268,7 +269,11 @@ def _resolved_shelf(
     shelf_id = payload["shelfId"]
     if isinstance(shelf_id, bool) or not isinstance(shelf_id, int) or shelf_id < 0:
         raise ValueError(f"{field_name}.shelfId must be a non-negative integer.")
-    if "markerId" in payload:
+    if schema_version == 3:
+        if marker_fields:
+            raise ValueError(f"{field_name}: schemaVersion 3 uses shelf surfaces, not marker IDs.")
+        raw_marker_ids = []
+    elif "markerId" in payload:
         raw_marker_ids = [payload["markerId"]]
     else:
         raw_marker_ids = payload["markerIds"]
@@ -323,7 +328,7 @@ def _resolved_shelf(
     return ShelfDefinition(
         shelf_id=shelf_id,
         label=label.strip(),
-        marker_id=marker_ids[0],
+        marker_id=marker_ids[0] if marker_ids else -1,
         approach_distance_mm=approach_distance_mm,
         departure_distance_mm=departure_distance_mm,
         approach_dwell_milliseconds=_non_negative_int(
@@ -362,10 +367,12 @@ def _resolved_shelf(
     )
 
 
-def load_shelf_config(path: Path) -> ShelfWatchingConfig:
+def load_shelf_config(path: Path, *, optional: bool = False) -> ShelfWatchingConfig:
     try:
         raw_payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if optional:
+            return ShelfWatchingConfig(3, DEFAULT_ARUCO_DICTIONARY, 80.0, ShelfPersonDepthConfig(), ())
         raise
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid shelf configuration JSON {path}: {exc}") from exc
@@ -373,10 +380,10 @@ def load_shelf_config(path: Path) -> ShelfWatchingConfig:
     payload = _require_mapping(raw_payload, field_name="root")
     _reject_unknown_fields(payload, allowed=_ROOT_FIELDS, field_name="root")
     schema_version = payload.get("schemaVersion", 1)
-    if schema_version not in {1, 2}:
+    if schema_version not in {1, 2, 3}:
         raise ValueError(
             f"Unsupported shelf configuration schemaVersion {schema_version!r}; "
-            "expected 1 or 2."
+            "expected 1, 2 or 3."
         )
     dictionary = payload.get("arucoDictionary", DEFAULT_ARUCO_DICTIONARY)
     if not isinstance(dictionary, str) or not dictionary:
@@ -390,8 +397,8 @@ def load_shelf_config(path: Path) -> ShelfWatchingConfig:
         field_name="defaults",
     )
     defaults, person_depth = _defaults_from_payload(defaults_payload)
-    shelf_payloads = payload.get("shelves")
-    if not isinstance(shelf_payloads, list) or not shelf_payloads:
+    shelf_payloads = payload.get("shelves", [] if schema_version == 3 else None)
+    if not isinstance(shelf_payloads, list) or (not shelf_payloads and schema_version != 3):
         raise ValueError("shelves must be a non-empty array.")
     shelves = tuple(
         _resolved_shelf(
@@ -431,7 +438,24 @@ def load_shelf_config(path: Path) -> ShelfWatchingConfig:
         marker_size_mm=marker_size_mm,
         person_depth=person_depth,
         shelves=shelves,
+        defaults=defaults,
     )
+
+
+def config_for_calibrated_shelves(config: ShelfWatchingConfig, shelf_ids: Sequence[int]) -> ShelfWatchingConfig:
+    """Polygons select shelves; the catalog only overrides labels and tuning."""
+    if len(set(shelf_ids)) != len(shelf_ids) or any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+        for value in shelf_ids
+    ):
+        raise ValueError("Calibrated shelf IDs must be unique non-negative integers.")
+    known = config.shelf_by_id()
+    shelves = tuple(
+        replace(known[shelf_id], marker_id=-1, marker_ids=()) if shelf_id in known
+        else _resolved_shelf({"shelfId": shelf_id}, index=index, defaults=config.defaults, schema_version=3)
+        for index, shelf_id in enumerate(shelf_ids)
+    )
+    return replace(config, shelves=shelves)
 
 
 def validate_shelf_config_for_live_cameras(

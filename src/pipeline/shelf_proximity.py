@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field, replace
 from typing import Iterable, Mapping, Sequence
 
 from pipeline.shelf_anchors import ShelfAnchor
 from pipeline.shelf_config import ShelfDefinition, ShelfWatchingConfig
+from pipeline.shelf_surfaces import SurfaceMatch
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class ShelfCameraObservation:
     customer_id: str | None
     distance_mm: float
     person_point_3d_mm: tuple[float, float, float]
-    anchor: ShelfAnchor
+    anchor: ShelfAnchor | None
     host_synced_seconds: float
     observed_at_unix_milliseconds: int
     rgb_sequence_number: int
@@ -31,6 +31,7 @@ class ShelfCameraObservation:
     person_depth_valid_pixel_count: int | None = None
     person_depth_roi: tuple[int, int, int, int] | None = None
     person_depth_anchor_px: tuple[int, int] | None = None
+    surface_match: SurfaceMatch | None = None
 
 
 @dataclass(frozen=True)
@@ -53,9 +54,10 @@ class ShelfProximityEvent:
     rgb_sequence_number: int
     depth_sequence_number: int
     person_point_3d_mm: tuple[float, float, float]
-    anchor: ShelfAnchor
+    anchor: ShelfAnchor | None
     reason: str
     event_id: int | None = None
+    surface_match: SurfaceMatch | None = None
 
     def with_event_id(self, event_id: int) -> ShelfProximityEvent:
         return replace(self, event_id=event_id)
@@ -87,21 +89,6 @@ class _ShelfRuntimeState:
     last_observation: ShelfCameraObservation | None = None
     proximity_session_id: str | None = None
     minimum_distance_mm: float | None = None
-
-
-def person_to_shelf_distance_mm(
-    person_point_3d_mm: tuple[float, float, float],
-    shelf_anchor_point_3d_mm: tuple[float, float, float],
-) -> float:
-    return math.sqrt(
-        sum(
-            (person_coordinate - shelf_coordinate) ** 2
-            for person_coordinate, shelf_coordinate in zip(
-                person_point_3d_mm,
-                shelf_anchor_point_3d_mm,
-            )
-        )
-    )
 
 
 class ShelfProximityCoordinator:
@@ -201,7 +188,7 @@ class ShelfProximityCoordinator:
         minimum_distance_mm: float | None = None,
     ) -> None:
         shelf = self._shelves.get(shelf_id)
-        if shelf is None or observation.marker_id not in shelf.all_marker_ids:
+        if shelf is None or (observation.surface_match is None and observation.marker_id not in shelf.all_marker_ids):
             return
         if any(
             other_shelf_id != shelf_id
@@ -623,6 +610,7 @@ class ShelfProximityCoordinator:
             depth_sequence_number=observation.depth_sequence_number,
             person_point_3d_mm=observation.person_point_3d_mm,
             anchor=observation.anchor,
+            surface_match=observation.surface_match,
             reason=reason,
         )
 

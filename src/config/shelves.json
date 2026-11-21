@@ -1,11 +1,10 @@
   {
-    "schemaVersion": 2,
-    "arucoDictionary": "DICT_6X6_250",
+    "schemaVersion": 3,
     "shelves": [
-      {"shelfId": 1, "markerId": 14},
-      {"shelfId": 2, "markerId": 15},
-      {"shelfId": 3, "markerId": 16},
-      {"shelfId": 4, "markerId": 17},
-      {"shelfId": 5, "markerId": 18}
+      {"shelfId": 1},
+      {"shelfId": 2},
+      {"shelfId": 3},
+      {"shelfId": 4},
+      {"shelfId": 5}
     ]
   }

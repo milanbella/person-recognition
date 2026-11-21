@@ -106,9 +106,7 @@ from pipeline.product_detection import (
 from pipeline.product_interaction import ProductInteractionCoordinator
 from pipeline.product_training_capture import ProductTrainingCaptureService
 from pipeline.rgbd_recording import DEFAULT_PLANE_CALIBRATIONS_DIR
-from pipeline.shelf_anchors import (
-    ShelfAnchorManager,
-)
+from pipeline.shelf_surfaces import ShelfSurface
 from pipeline.shelf_api import (
     ShelfCameraSnapshot,
     build_shelf_camera_snapshot,
@@ -118,12 +116,12 @@ from pipeline.shelf_config import (
     DEFAULT_SHELF_CONFIG_PATH,
     ShelfWatchingConfig,
     load_shelf_config,
+    config_for_calibrated_shelves,
     validate_shelf_config_for_live_cameras,
 )
 from pipeline.shelf_person_depth import sample_shelf_person_depth
 from pipeline.shelf_proximity import (
     ShelfCameraObservation,
-    person_to_shelf_distance_mm,
 )
 from pipeline.shelf_position_push import ShelfPositionPushService
 from pipeline.shelf_regions import (
@@ -262,7 +260,8 @@ class LiveSyncedStreamState:
     last_rgb_host_synced_seconds: float | None = None
     last_depth_sync_warning_seconds: float | None = None
     last_shelf_push_depth_sequence: int | None = None
-    shelf_anchor_manager: ShelfAnchorManager | None = None
+    shelf_watching_config: ShelfWatchingConfig | None = None
+    shelf_surfaces: dict[int, ShelfSurface] = field(default_factory=dict)
     pose_observations_by_track: dict[int, PoseObservation] = field(default_factory=dict)
     shelf_regions: dict[int, ShelfRegion] = field(default_factory=dict)
 
@@ -680,7 +679,7 @@ def build_argparser() -> argparse.ArgumentParser:
         "--enable-shelf-watching",
         action="store_true",
         help=(
-            "Measure each visit against saved shelf anchors and publish its "
+            "Measure each visit against calibrated shelf surfaces and publish its "
             "nearest shelf position."
         ),
     )
@@ -694,7 +693,7 @@ def build_argparser() -> argparse.ArgumentParser:
         "--shelf-calibrations-root",
         type=Path,
         default=DEFAULT_SHELF_CALIBRATIONS_DIR,
-        help="Directory containing per-camera shelf anchor calibrations.",
+        help="Directory containing per-camera shelf polygon/depth calibrations.",
     )
     parser.add_argument(
         "--log-shelf-distance",
@@ -1093,29 +1092,7 @@ def create_live_stream_state(
         ),
         recent_interaction_depth_frames=deque(maxlen=12),
     )
-    if shelf_config is not None and is_observer_enabled(camera_role):
-        shelf_anchor_manager = load_saved_shelf_anchor_manager(
-            device_id=device_id,
-            config=shelf_config,
-            calibration_root=args.shelf_calibrations_root,
-        )
-        if shelf_anchor_manager is not None:
-            state.shelf_anchor_manager = shelf_anchor_manager
-            print(
-                f"Configured shelf watching {camera_log_fields(device_id)} "
-                f"catalog_shelves={len(shelf_anchor_manager.shelves)} "
-                f"anchors={len(shelf_anchor_manager.anchors)} mode=saved_anchors"
-            )
-        else:
-            calibration_path = (
-                args.shelf_calibrations_root
-                / f"shelf_anchors_{device_id}.json"
-            )
-            print(
-                f"Skipping shelf watching {camera_log_fields(device_id)} "
-                f"reason=no_saved_anchors calibration={calibration_path}"
-            )
-    if args.enable_product_interactions and is_observer_enabled(camera_role):
+    if (shelf_config is not None or args.enable_product_interactions) and is_observer_enabled(camera_role):
         regions_path = shelf_regions_path(args.shelf_calibrations_root, device_id)
         if regions_path.exists():
             regions = load_camera_shelf_regions(regions_path)
@@ -1127,7 +1104,7 @@ def create_live_stream_state(
             if not regions.has_3d_calibration:
                 raise ValueError(
                     f"Shelf calibration {regions_path} uses schemaVersion "
-                    f"{regions.schema_version}; product interactions require "
+                    f"{regions.schema_version}; shelf surfaces require "
                     f"schemaVersion {SHELF_REGION_SCHEMA_VERSION} with 3D depth models."
                 )
             expected_calibration_id = depth_calibration_identity(
@@ -1155,13 +1132,19 @@ def create_live_stream_state(
                         f"the current camera/alignment configuration. Recalibrate {camera_log_fields(device_id)}."
                     )
             state.shelf_regions = regions.by_shelf_id()
+            if shelf_config is not None:
+                state.shelf_watching_config = config_for_calibrated_shelves(
+                    shelf_config, [region.shelf_id for region in regions.regions]
+                )
+                for region in regions.regions:
+                    state.shelf_surfaces[region.shelf_id] = ShelfSurface(region)
             print(
                 f"Loaded shelf regions {camera_log_fields(device_id)} "
                 f"regions={len(state.shelf_regions)} calibration={regions_path}"
             )
         else:
             print(
-                f"Skipping product interactions {camera_log_fields(device_id)} "
+                f"Skipping shelf surfaces {camera_log_fields(device_id)} "
                 f"reason=no_shelf_regions calibration={regions_path}"
             )
 
@@ -1190,21 +1173,6 @@ def create_live_stream_state(
         f"{format_usb_connection(device)}"
     )
     return state
-
-
-def load_saved_shelf_anchor_manager(
-    *,
-    device_id: str,
-    config: ShelfWatchingConfig,
-    calibration_root: Path,
-) -> ShelfAnchorManager | None:
-    manager = ShelfAnchorManager(
-        device_id=device_id,
-        config=config,
-        calibration_root=calibration_root,
-        auto_save=False,
-    )
-    return manager if manager.anchors else None
 
 
 def write_live_config(
@@ -1808,7 +1776,7 @@ def process_latest_depth_frame(
     ):
         return False
 
-    if state.shelf_regions:
+    if args.enable_product_interactions and state.shelf_regions:
         state.recent_interaction_depth_frames.append(
             LiveInteractionDepthFrame(
                 rgb_sequence_number=rgb_sequence,
@@ -1954,13 +1922,13 @@ def build_shelf_camera_observations(
     rgb_sequence_number: int,
     depth_sequence_number: int,
 ) -> tuple[ShelfCameraObservation, ...]:
-    manager = state.shelf_anchor_manager
-    if manager is None:
+    config = state.shelf_watching_config
+    if config is None:
         return ()
     closest_observations: dict[tuple[int, int], ShelfCameraObservation] = {}
-    for shelf in manager.shelves:
-        anchors = manager.anchors_for_shelf(shelf.shelf_id)
-        if not anchors:
+    for shelf in config.shelves:
+        surface = state.shelf_surfaces.get(shelf.shelf_id)
+        if surface is None:
             continue
         for track in processing_tracks:
             if track.status not in {"NEW", "TRACKED"}:
@@ -1970,11 +1938,12 @@ def build_shelf_camera_observations(
                 continue
             assignment = visit_assignments.get(track.track_id)
             visit_id = None if assignment is None else assignment.visit_id
-            for anchor in anchors:
+            match = surface.nearest(sample.point_3d_mm)
+            if match is not None:
                 observation = ShelfCameraObservation(
                     shelf_id=shelf.shelf_id,
                     shelf_label=shelf.label,
-                    marker_id=anchor.marker_id,
+                    marker_id=-1,
                     camera_index=camera_index,
                     device_id=state.device_id,
                     track_id=track.track_id,
@@ -1985,12 +1954,10 @@ def build_shelf_camera_observations(
                         if visit_id is None
                         else customer_ids_by_visit.get(visit_id)
                     ),
-                    distance_mm=person_to_shelf_distance_mm(
-                        sample.point_3d_mm,
-                        anchor.point_3d_mm,
-                    ),
+                    distance_mm=match.distance_mm,
                     person_point_3d_mm=sample.point_3d_mm,
-                    anchor=anchor,
+                    anchor=None,
+                    surface_match=match,
                     host_synced_seconds=host_synced_seconds,
                     observed_at_unix_milliseconds=observed_at_unix_milliseconds,
                     rgb_sequence_number=rgb_sequence_number,
@@ -2077,7 +2044,7 @@ def build_processed_live_rgb_frame(
 
     frame_unix_milliseconds = time.time_ns() // 1_000_000
     shelf_person_depth_samples: dict[int, DepthSample] = {}
-    if state.shelf_anchor_manager is not None:
+    if state.shelf_surfaces and state.shelf_watching_config is not None:
         shelf_depth_started = performance.start()
         for track in processing_tracks:
             if track.status not in {"NEW", "TRACKED"}:
@@ -2086,7 +2053,7 @@ def build_processed_live_rgb_frame(
                 depth_frame_mm,
                 track,
                 intrinsics=state.intrinsics,
-                config=state.shelf_anchor_manager.config.person_depth,
+                config=state.shelf_watching_config.person_depth,
             )
             if sample is not None:
                 shelf_person_depth_samples[track.track_id] = sample
@@ -2487,7 +2454,7 @@ def build_processed_live_rgb_frame(
                 )
 
     shelf_snapshot = None
-    if state.shelf_anchor_manager is not None:
+    if state.shelf_surfaces and state.shelf_watching_config is not None:
         shelf_distance_started = performance.start()
         shelf_observations = build_shelf_camera_observations(
             camera_index=camera_index,
@@ -2512,10 +2479,11 @@ def build_processed_live_rgb_frame(
                 depth_roi = observation.person_depth_roi
                 depth_anchor = observation.person_depth_anchor_px
                 person_point = observation.person_point_3d_mm
-                anchor_point = observation.anchor.point_3d_mm
+                surface_match = observation.surface_match
+                assert surface_match is not None
                 print(
                     f"SHELF_DISTANCE_TRACE shelf_id={observation.shelf_id} "
-                    f"marker_id={observation.marker_id} "
+                    f"source=calibrated_surface surface_index={surface_match.surface_index} "
                     f"camera_index={observation.camera_index} "
                     f"visit_id={observation.visit_id} {camera_log_fields(observation.device_id)} "
                     f"track_id={observation.track_id} "
@@ -2528,9 +2496,8 @@ def build_processed_live_rgb_frame(
                     f"person_depth_mm={_optional_float(observation.person_depth_mm)} "
                     f"valid_depth_pixels={observation.person_depth_valid_pixel_count} "
                     f"person_point_mm={_compact_float_tuple(person_point)} "
-                    f"anchor_point_mm={_compact_float_tuple(anchor_point)} "
-                    f"anchor_samples={observation.anchor.sample_count} "
-                    f"anchor_rms_mm={observation.anchor.rms_spread_mm:.1f} "
+                    f"surface_point_mm={_compact_float_tuple(surface_match.point_3d_mm)} "
+                    f"surface_cell={surface_match.cell_column},{surface_match.cell_row} "
                     f"distance_mm={observation.distance_mm:.0f}"
                 )
         shelf_snapshot = build_shelf_camera_snapshot(
@@ -2540,8 +2507,9 @@ def build_processed_live_rgb_frame(
             rgb_sequence_number=rgb_sequence_num,
             depth_sequence_number=depth_packet.sequence_num,
             host_synced_seconds=rgb_host_synced_seconds,
-            shelves=state.shelf_anchor_manager.anchored_shelves,
-            anchors_by_shelf=state.shelf_anchor_manager.anchors_by_shelf,
+            shelves=tuple(s for s in state.shelf_watching_config.shelves if s.shelf_id in state.shelf_surfaces),
+            anchors_by_shelf={},
+            regions_by_shelf=state.shelf_regions,
             observations=shelf_observations,
             states_by_shelf={
                 observation.shelf_id: "observed"
@@ -2812,7 +2780,7 @@ def main() -> None:
     camera_roles = resolve_camera_roles(args)
     shelf_config = None
     if args.enable_shelf_watching:
-        shelf_config = load_shelf_config(args.shelf_config)
+        shelf_config = load_shelf_config(args.shelf_config, optional=True)
         validate_shelf_config_for_live_cameras(
             shelf_config,
             camera_device_ids=args.device_id,

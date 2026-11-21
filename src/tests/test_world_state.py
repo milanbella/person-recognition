@@ -674,7 +674,9 @@ class WorldStateApiTests(unittest.TestCase):
         self.assertEqual(payload["cameras"][0]["deviceId"], "camera-a")
         self.assertNotIn("snapshotId", payload)
 
-    def test_visit_shelf_position_endpoint_returns_nearest_marker_distance(self) -> None:
+    def test_visit_shelf_position_endpoint_returns_nearest_surface_distance(self) -> None:
+        from dataclasses import replace
+        from pipeline.shelf_surfaces import SurfaceMatch
         shelf = _shelf(1, 10)
         now_ms = time.time_ns() // 1_000_000
         self.server.publish_observer_snapshot(0, _snapshot(1, _person(4, 12)))
@@ -684,13 +686,14 @@ class WorldStateApiTests(unittest.TestCase):
                 0,
                 (shelf,),
                 (
-                    _shelf_observation(
+                    replace(_shelf_observation(
                         shelf,
                         camera_index=0,
                         visit_id=12,
                         distance_mm=725,
                         observed_at_ms=now_ms,
-                    ),
+                    ), anchor=None, marker_id=-1,
+                        surface_match=SurfaceMatch(725, (0, 0, 2000), 1, 2, 3)),
                 ),
                 observed_at_ms=now_ms,
             ),
@@ -700,7 +703,9 @@ class WorldStateApiTests(unittest.TestCase):
 
         self.assertEqual(payload["visitId"], 12)
         self.assertEqual(payload["position"]["shelfId"], 1)
-        self.assertEqual(payload["position"]["markerId"], 10)
+        self.assertIsNone(payload["position"]["markerId"])
+        self.assertEqual(payload["position"]["distanceSource"], "calibrated_surface")
+        self.assertEqual(payload["position"]["surfaceIndex"], 1)
         self.assertEqual(payload["position"]["distanceMm"], 725)
         self.assertEqual(payload["candidateCount"], 1)
         self.assertEqual(payload["measurementCount"], 1)

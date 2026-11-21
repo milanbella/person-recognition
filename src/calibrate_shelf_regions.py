@@ -592,6 +592,14 @@ def _inspect_saved_calibration(args: argparse.Namespace) -> None:
     print(f"Saved inspection summary to {summary_path}")
 
 
+def resolve_calibration_shelf_ids(shelf_ids: list[int] | None, config_path: Path) -> list[int]:
+    if shelf_ids is None:
+        shelf_ids = [shelf.shelf_id for shelf in load_shelf_config(config_path, optional=True).shelves]
+    if not shelf_ids or len(set(shelf_ids)) != len(shelf_ids) or any(value < 0 for value in shelf_ids):
+        raise ValueError("Specify non-empty, unique, non-negative shelf IDs with --shelf-id.")
+    return shelf_ids
+
+
 def main() -> None:
     args = build_argparser().parse_args()
     if min(args.width, args.height, args.depth_width, args.depth_height, args.fps) <= 0:
@@ -615,14 +623,7 @@ def main() -> None:
             raise ValueError("--inspect-saved cannot be combined with --image.")
         _inspect_saved_calibration(args)
         return
-    config = load_shelf_config(args.shelf_config)
-    available_ids = [shelf.shelf_id for shelf in config.shelves]
-    shelf_ids = available_ids if args.shelf_id is None else args.shelf_id
-    unknown = sorted(set(shelf_ids) - set(available_ids))
-    if unknown:
-        raise ValueError(f"Unknown shelf IDs: {unknown}")
-    if len(set(shelf_ids)) != len(shelf_ids) or not shelf_ids:
-        raise ValueError("Shelf IDs must be non-empty and unique.")
+    shelf_ids = resolve_calibration_shelf_ids(args.shelf_id, args.shelf_config)
 
     with ExitStack() as stack:
         queue = None

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 from pipeline.shelf_anchors import ShelfAnchor
 from pipeline.shelf_config import ShelfDefinition
+from pipeline.shelf_regions import ShelfRegion
 from pipeline.shelf_proximity import (
     ShelfCameraObservation,
     ShelfProximityEvent,
@@ -26,6 +27,7 @@ class ShelfCameraSnapshot:
     anchors_by_shelf: Mapping[int, tuple[ShelfAnchor, ...]]
     observations: tuple[ShelfCameraObservation, ...]
     states_by_shelf: Mapping[int, str]
+    regions_by_shelf: Mapping[int, ShelfRegion] = field(default_factory=dict)
 
 
 def build_shelf_camera_snapshot(
@@ -40,6 +42,7 @@ def build_shelf_camera_snapshot(
     anchors_by_shelf: Mapping[int, Sequence[ShelfAnchor]],
     observations: Sequence[ShelfCameraObservation],
     states_by_shelf: Mapping[int, str],
+    regions_by_shelf: Mapping[int, ShelfRegion] | None = None,
 ) -> ShelfCameraSnapshot:
     return ShelfCameraSnapshot(
         camera_index=camera_index,
@@ -56,6 +59,7 @@ def build_shelf_camera_snapshot(
         },
         observations=tuple(observations),
         states_by_shelf=dict(states_by_shelf),
+        regions_by_shelf=dict(regions_by_shelf or {}),
     )
 
 
@@ -89,7 +93,11 @@ def _depth_diagnostic_payload(
             observation.person_depth_anchor_px
         ),
         "personPoint3dMm": _point_payload(observation.person_point_3d_mm),
-        "anchorPoint3dMm": _point_payload(observation.anchor.point_3d_mm),
+        "anchorPoint3dMm": None if observation.anchor is None else _point_payload(observation.anchor.point_3d_mm),
+        "distanceSource": "calibrated_surface" if observation.surface_match else "legacy_anchor",
+        "surfacePoint3dMm": None if observation.surface_match is None else _point_payload(observation.surface_match.point_3d_mm),
+        "surfaceIndex": None if observation.surface_match is None else observation.surface_match.surface_index,
+        "surfaceCell": None if observation.surface_match is None else {"column": observation.surface_match.cell_column, "row": observation.surface_match.cell_row},
         "rgbSequenceNumber": observation.rgb_sequence_number,
         "depthSequenceNumber": observation.depth_sequence_number,
     }
@@ -122,9 +130,12 @@ def shelf_camera_snapshot_payload(
             {
                 "shelfId": shelf.shelf_id,
                 "label": shelf.label,
-                "markerId": shelf.marker_id,
-                "markerIds": list(shelf.all_marker_ids),
-                "anchorStatus": "valid" if anchors else "calibrating",
+                "markerId": None if shelf.shelf_id in snapshot.regions_by_shelf else shelf.marker_id,
+                "markerIds": [] if shelf.shelf_id in snapshot.regions_by_shelf else list(shelf.all_marker_ids),
+                "distanceSource": "calibrated_surface" if shelf.shelf_id in snapshot.regions_by_shelf else "legacy_anchor",
+                "surfaceCount": len(snapshot.regions_by_shelf[shelf.shelf_id].polygons) if shelf.shelf_id in snapshot.regions_by_shelf else 0,
+                "surfaceStatus": "valid" if shelf.shelf_id in snapshot.regions_by_shelf else "missing",
+                "anchorStatus": "unused" if shelf.shelf_id in snapshot.regions_by_shelf else ("valid" if anchors else "calibrating"),
                 "anchor": None
                 if anchor is None
                 else {
@@ -149,7 +160,7 @@ def shelf_camera_snapshot_payload(
                 "closest": None
                 if closest is None
                 else {
-                    "markerId": closest.marker_id,
+                    "markerId": None if closest.surface_match else closest.marker_id,
                     "trackId": closest.track_id,
                     "visitId": closest.visit_id,
                     "visitOrigin": closest.visit_origin,
@@ -168,7 +179,7 @@ def shelf_camera_snapshot_payload(
                         "visitId": observation.visit_id,
                         "visitOrigin": observation.visit_origin,
                         "customerId": observation.customer_id,
-                        "markerId": observation.marker_id,
+                        "markerId": None if observation.surface_match else observation.marker_id,
                         "distanceMm": observation.distance_mm,
                         "personPoint3dMm": _point_payload(
                             observation.person_point_3d_mm
@@ -235,7 +246,9 @@ def shelf_event_payload(event: ShelfProximityEvent) -> dict[str, object]:
         "proximitySessionId": event.proximity_session_id,
         "shelfId": event.shelf_id,
         "shelfLabel": event.shelf_label,
-        "markerId": event.marker_id,
+        "markerId": None if event.surface_match else event.marker_id,
+        "distanceSource": "calibrated_surface" if event.surface_match else "legacy_anchor",
+        "surfaceIndex": None if event.surface_match is None else event.surface_match.surface_index,
         "visitId": event.visit_id,
         "visitOrigin": event.visit_origin,
         "customerId": event.customer_id,
@@ -252,7 +265,7 @@ def shelf_event_payload(event: ShelfProximityEvent) -> dict[str, object]:
         "depthSequenceNumber": event.depth_sequence_number,
         "personPoint3dMm": _point_payload(event.person_point_3d_mm),
         "reason": event.reason,
-        "anchor": {
+        "anchor": None if event.anchor is None else {
             "source": event.anchor.source,
             "point3dMm": _point_payload(event.anchor.point_3d_mm),
             "sampleCount": event.anchor.sample_count,

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from pipeline.shelf_config import (
+    config_for_calibrated_shelves,
     load_shelf_config,
     validate_shelf_config_for_live_cameras,
 )
@@ -29,6 +30,35 @@ def _payload() -> dict:
 
 
 class ShelfConfigTests(unittest.TestCase):
+    def test_polygons_define_shelves_and_preserve_optional_tuning(self):
+        payload = _payload()
+        config = self._load(payload)
+        resolved = config_for_calibrated_shelves(config, [7, 1])
+        self.assertEqual([s.shelf_id for s in resolved.shelves], [7, 1])
+        self.assertEqual(resolved.shelves[0].label, "Shelf 7")
+        self.assertEqual(resolved.shelves[0].departure_distance_mm, 1100)
+        self.assertEqual(resolved.shelves[1].label, "Drinks")
+        self.assertEqual(resolved.shelves[1].marker_id, -1)
+        self.assertEqual(len(config_for_calibrated_shelves(config, [7]).shelves), 1)
+
+    def test_optional_missing_catalog_and_empty_schema_three(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "missing.json"
+            config = load_shelf_config(path, optional=True)
+            self.assertEqual(config_for_calibrated_shelves(config, [7]).shelves[0].label, "Shelf 7")
+            with self.assertRaises(FileNotFoundError):
+                load_shelf_config(path)
+            path.write_text("{", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid shelf configuration"):
+                load_shelf_config(path, optional=True)
+        self.assertEqual(self._load({"schemaVersion": 3}).shelves, ())
+
+    def test_invalid_calibrated_ids_rejected(self):
+        config = self._load({"schemaVersion": 3})
+        for ids in ([7, 7], [-1], [True], [1.5]):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                config_for_calibrated_shelves(config, ids)
+
     def _load(self, payload: dict):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "shelves.json"
