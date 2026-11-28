@@ -26,6 +26,7 @@ def create_operator_router(
     shop_shelf_sync_provider: Callable[[int], Mapping[str, Any]] | None = None,
     product_training_capturer: Callable[[int], Mapping[str, Any]] | None = None,
     person_photo_available: bool = False,
+    frozen_training_crop: Callable[[str], dict] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -147,6 +148,18 @@ def create_operator_router(
             },
         )
         return response
+
+    @router.post("/operator/api/frozen-training-crops/{snapshot_id}")
+    def read_frozen_training_crop(snapshot_id: str, authorization: str | None = Header(default=None)):
+        require_mutation_auth(authorization)
+        if not frozen_training_crop:
+            raise HTTPException(503, "Training proposals unavailable.")
+        try:
+            return frozen_training_crop(snapshot_id)
+        except KeyError:
+            raise HTTPException(404, "Frozen crop expired. Freeze another frame.")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post("/operator/api/cameras/{camera_index}/product-training-captures")
     def capture_product_training_image(

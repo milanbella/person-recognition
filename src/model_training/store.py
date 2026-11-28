@@ -10,6 +10,7 @@ from typing import Any, Iterator, Mapping, Sequence
 
 
 SESSION_SCENARIOS = {
+    "assisted_crop",
     "clear",
     "hand",
     "shelf",
@@ -493,6 +494,11 @@ class ModelTrainingStore:
             connection.execute("DELETE FROM mt_dataset_versions")
         return counts
 
+    def frame_for_request(self, request_id: str):
+        with self._connection() as connection:
+            row = connection.execute("SELECT frame_id FROM mt_captured_frames WHERE capture_request_id = ?", (request_id,)).fetchone()
+        return self.get_frame(row[0]) if row else None
+
     def add_frame(self, record: Mapping[str, Any]) -> dict[str, Any]:
         with self._connection() as connection:
             existing = connection.execute(
@@ -548,6 +554,9 @@ class ModelTrainingStore:
                 product = connection.execute("SELECT name FROM mt_products WHERE product_code = ?", (row["review_product_code"],)).fetchone()
             payload["productName"] = None if product is None else product["name"]
         payload["annotations"] = [_annotation_payload(item) for item in annotations]
+        if row["capture_request_id"].startswith("frozen:") and row["annotation_status"] == "needs_review":
+            evidence = json.loads(Path(row["metadata_path"]).read_text(encoding="utf-8"))
+            payload["proposals"] = evidence["proposals"]
         return payload
 
     def list_frames(

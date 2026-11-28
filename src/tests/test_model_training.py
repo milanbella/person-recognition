@@ -1,4 +1,5 @@
 import json
+import base64
 import sqlite3
 from contextlib import closing
 import tempfile
@@ -93,6 +94,33 @@ class ModelTrainingTests(unittest.TestCase):
         self.assertTrue(owned.is_file())
         self.assertEqual(frame["width"], 3840)
         self.assertEqual(len(frame["perceptualHash"]), 16)
+
+    def test_frozen_crop_is_lossless_pending_deduplicated_and_exportable(self):
+        image = np.arange(20*30*3, dtype=np.uint8).reshape(20, 30, 3)
+        png = cv2.imencode(".png", image)[1].tobytes()
+        class Live(_LiveClient):
+            def frozen_crop(self, snapshot_id):
+                return dict(cameraIndex=0, deviceId="camera-a", rgbSequenceNumber=42,
+                            observedAtUnixMilliseconds=1234, trackId=8, proposals=[],
+                            model="test.onnx", threshold=.1, png=base64.b64encode(png).decode())
+        service = ModelTrainingService(state_root=self.root/"lab", api_token="test", shop_id=1,
+                    live_client=Live(), catalog_client=_CatalogClient(), assets_root=self.root)
+        service.store.replace_products(1, _CatalogClient().products())
+        session = service.store.create_session(shop_id=1, camera_index=0, device_id="camera-a",
+                    product_code="oil-1l", scenario="assisted_crop")
+        capture = _route_endpoint(service, "/model-training/api/sessions/{session_id}/captures", "POST")
+        def collect():
+            return capture(session["sessionId"], "Bearer test", {"snapshotId": "a"*32})
+        frame = collect()
+        fid = frame["frameId"]
+        self.assertEqual(collect()["frameId"], fid)
+        self.assertEqual(frame["annotationStatus"], "needs_review")
+        self.assertEqual(service.store.frame_image_path(fid, "original").read_bytes(), png)
+        self.assertFalse(service.store.export_rows())
+        service.store.save_annotations(fid, [{"x1":.1,"y1":.2,"x2":.6,"y2":.8}])
+        service.store.finalize_frame(fid, "accepted")
+        result = YoloDatasetExporter(service.state_root, service.store).export()
+        self.assertEqual((Path(result["path"])/"images"/"train"/(fid+".png")).read_bytes(), png)
 
     def test_explicit_intents_export_without_reassigning_old_collections(self) -> None:
         registrar = CaptureRegistrar(self.root / "state", self.store)

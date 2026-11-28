@@ -201,7 +201,7 @@ function renderSessionProducts() {
 
 function selectedSessionConfig() {
   if (!el["session-product"].value || el.camera.value === "") throw new Error("Select product and camera first.");
-  return { cameraIndex: Number(el.camera.value), productCode: el["session-product"].value, datasetIntent: el["dataset-intent"].value };
+  return { cameraIndex: Number(el.camera.value), productCode: el["session-product"].value, datasetIntent: el["dataset-intent"].value, scenario: el["session-source"].value };
 }
 
 async function createSessionFromSelection() {
@@ -230,6 +230,8 @@ function renderSession() {
   const active = app.session && app.session.status === "active";
 
   el.camera.disabled = Boolean(active);
+  el["session-source"].disabled = Boolean(active);
+  if (active) el["session-source"].value = app.session.scenario === "assisted_crop" ? "assisted_crop" : "other";
   el["dataset-intent"].disabled = !app.connected || Boolean(active);
   if (active) {
     const intent = app.session.datasetIntent === "development" ? "training" : app.session.datasetIntent;
@@ -253,7 +255,7 @@ function renderSession() {
     }
   }
   el.capture.disabled = !active || !app.session.productCode || app.captureInFlight;
-  el["clear-session"].disabled = !active;
+  if (active && app.session.scenario === "assisted_crop") el.capture.disabled = true;
   el["stop-session"].disabled = !active || app.captureInFlight;
   el["session-summary"].textContent = active
     ? `${intentLabel(app.session.datasetIntent)} / ${app.session.productName || "Legacy mixed session: stop and create a new session"} / Camera ${app.session.cameraNumber} / ${app.session.frameCount} captures`
@@ -328,6 +330,24 @@ async function showFrame(frame) {
   resetView();
   app.frame = frame; app.image = null; app.imageVariant = null; app.originalLoading = false;
   app.box = frame.annotations[0] || null;
+  const proposals = [...(frame.proposals || [])].sort((a, b) => b.score - a.score);
+  el["proposal-field"].hidden = !frame.proposals || app.readOnly;
+  el.proposal.replaceChildren(new Option("Draw manually", ""));
+  proposals.forEach((p,i) => el.proposal.add(new Option(p.label + " " + Math.round(p.score*100) + "%", String(i))));
+  const selectProposal = () => {
+    const p = el.proposal.value === "" ? null : proposals[Number(el.proposal.value)];
+    const b = p?.boundingBoxInCrop;
+    app.box = b ? {productCode:frame.productCode, x1:b.x1/frame.width, y1:b.y1/frame.height,
+      x2:b.x2/frame.width, y2:b.y2/frame.height} : null;
+    renderCanvas();
+  };
+  el.proposal.onchange = selectProposal;
+  const matching = proposals.findIndex(p => p.label === frame.productCode);
+  if (!app.box && proposals.length && !app.readOnly) {
+    el.proposal.value = String(matching >= 0 ? matching : 0);
+    selectProposal();
+  }
+  el["proposal-target"].textContent = "Accept saves the box as " + (frame.productName || frame.productCode || "the selected product") + ".";
   el["product-search"].value = "";
   renderProducts();
   el.product.value = app.box?.productCode || frame.productCode || "";
@@ -342,6 +362,7 @@ async function showFrame(frame) {
 }
 
 function clearFrame() {
+  el["proposal-field"].hidden = true;
   app.imageRequest += 1;
   app.frame = null; app.frameIndex = -1; app.image = null; app.imageVariant = null;
   app.originalLoading = false; app.box = null; resetView();
@@ -646,37 +667,6 @@ async function deleteSelectedSession() {
   finally { el["delete-selected-session"].disabled = !app.reviewSessionId; }
 }
 
-async function clearCurrentSession() {
-  if (!confirm("Delete the active session and all of its captured training files? Exported datasets remain unchanged.")) return;
-  try {
-    const result = await api("/model-training/api/sessions/active", {
-      method: "DELETE", headers: authHeaders(true),
-      body: JSON.stringify({ confirmation: "CLEAR CURRENT SESSION" })
-    });
-    app.session = null;
-    await refreshSessionLists(false);
-    await loadQueue();
-    renderSession();
-    status(`Cleared current session and ${result.frameCount} frames.`);
-  } catch (error) { status(error.message, true); }
-}
-
-async function clearAllTrainingData() {
-  if (!confirm("Permanently delete ALL sessions, captures, annotations, and exported datasets?")) return;
-  const phrase = prompt("Type CLEAR ALL TRAINING DATA to confirm:");
-  if (phrase !== "CLEAR ALL TRAINING DATA") { status("Clear-all cancelled: confirmation did not match.", true); return; }
-  try {
-    const result = await api("/model-training/api/training-data", {
-      method: "DELETE", headers: authHeaders(true),
-      body: JSON.stringify({ confirmation: phrase })
-    });
-    app.session = null; app.frames = []; app.workingSessions = []; app.exportedSessions = []; app.reviewSessionId = null; clearFrame(); renderSession();
-    renderSessionSelect(el["working-session"], [], "Working sessions");
-    renderSessionSelect(el["exported-session"], [], "Exported sessions", true);
-    el["export-result"].textContent = "";
-    status(`Cleared ${result.sessions} sessions, ${result.frames} frames, and ${result.datasets} datasets.`);
-  } catch (error) { status(error.message, true); }
-}
 
 el.token.value = app.token;
 el["delete-selected-session"].addEventListener("click", deleteSelectedSession);
@@ -703,8 +693,6 @@ el["zoom-reset"].addEventListener("click", resetZoom);
 el.accept.addEventListener("click", accept); el.redraw.addEventListener("click", () => { setMode("draw"); app.box = null; renderCanvas(); });
 el["not-visible"].addEventListener("click", () => finalize("not-visible", "Valid negative recorded."));
 el.uncertain.addEventListener("click", () => finalize("uncertain", "Frame marked uncertain.")); el.reject.addEventListener("click", () => finalize("reject", "Frame rejected.")); el.export.addEventListener("click", exportDataset);
-el["clear-session"].addEventListener("click", clearCurrentSession);
-el["clear-all-data"].addEventListener("click", clearAllTrainingData);
 window.addEventListener("resize", () => { applyView(); renderCanvas(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshQueueState(); });
 window.setInterval(refreshQueueState, 2000);

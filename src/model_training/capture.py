@@ -45,7 +45,7 @@ class CaptureRegistrar:
         session_id = str(session["sessionId"])
         session_dir = self.captures_root / session_id
         session_dir.mkdir(parents=True, exist_ok=True)
-        image_path = session_dir / f"{frame_id}.jpg"
+        image_path = session_dir / (frame_id + (".png" if source_image.suffix.lower() == ".png" else ".jpg"))
         metadata_path = session_dir / f"{frame_id}.json"
         proxy_path = self.proxies_root / f"{frame_id}.jpg"
         thumbnail_path = self.thumbnails_root / f"{frame_id}.jpg"
@@ -74,7 +74,7 @@ class CaptureRegistrar:
                     "captured_at_unix_ms": int(capture["capturedAtUnixMilliseconds"]),
                     "image_path": str(image_path),
                     "metadata_path": str(metadata_path),
-                    "source_capture_path": str(source_image),
+                    "source_capture_path": None if capture_request_id.startswith("frozen:") else str(source_image),
                     "review_proxy_path": str(proxy_path),
                     "thumbnail_path": str(thumbnail_path),
                     "width": width,

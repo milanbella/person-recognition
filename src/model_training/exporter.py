@@ -44,7 +44,7 @@ class YoloDatasetExporter:
                 split = assignments[str(row["sessionId"])]
                 frame_id = str(row["frameId"])
                 source = self.store.frame_image_path(frame_id, "original")
-                image_target = temporary / "images" / split / f"{frame_id}.jpg"
+                image_target = temporary / "images" / split / (frame_id + source.suffix.lower())
                 _link_or_copy(source, image_target)
                 labels = []
                 for box in row["annotations"]:

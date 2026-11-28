@@ -45,6 +45,9 @@ class LiveServiceClient:
         payload = self.http.request("GET", "/cameras-status")
         return list(payload.get("cameras", []))
 
+    def frozen_crop(self, snapshot_id: str) -> dict[str, Any]:
+        return self.http.request("POST", "/operator/api/frozen-training-crops/" + snapshot_id)
+
     def capture(self, camera_index: int) -> dict[str, Any]:
         return dict(
             self.http.request(

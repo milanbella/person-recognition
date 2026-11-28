@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import logging
+import base64
+import json
+import re
+import tempfile
 import shutil
 import threading
 import uuid
@@ -254,6 +258,30 @@ class ModelTrainingService:
                     if session["status"] != "active":
                         raise ValueError("Capture session is not active.")
                     request_id = str(uuid.uuid4())
+                    if session["scenario"] == "assisted_crop":
+                        sid = str((payload or {}).get("snapshotId", ""))
+                        if not re.fullmatch("[a-f0-9]{32}", sid):
+                            raise ValueError("Use Send frozen crop to training in the operator console.")
+                        evidence = self.live_client.frozen_crop(sid)
+                        if (evidence["cameraIndex"], evidence["deviceId"]) != (session["cameraIndex"], session["deviceId"]):
+                            raise ValueError("Frozen crop is from a different camera than the active session.")
+                        request_id = "frozen:" + ":".join(str(evidence[k]) for k in
+                            ("deviceId", "rgbSequenceNumber", "observedAtUnixMilliseconds", "trackId"))
+                        existing = self.store.frame_for_request(request_id)
+                        if existing:
+                            if existing["sessionId"] != session_id:
+                                raise ValueError("Crop already belongs to another session.")
+                            return existing
+                        png = base64.b64decode(evidence.pop("png"), validate=True)
+                        with tempfile.TemporaryDirectory(dir=self.state_root) as temp:
+                            original, metadata = Path(temp)/"crop.png", Path(temp)/"crop.json"
+                            original.write_bytes(png)
+                            metadata.write_text(json.dumps(dict(evidence, snapshotId=sid)), encoding="utf-8")
+                            return self.registrar.register(session, dict(evidence, imagePath=original,
+                                metadataPath=metadata, capturedAtUnixMilliseconds=evidence["observedAtUnixMilliseconds"]),
+                                capture_request_id=request_id)
+                    if (payload or {}).get("snapshotId"):
+                        raise ValueError("Start a model-assisted session first.")
                     camera_index = int((payload or {}).get("cameraIndex", session["cameraIndex"]))
                     if session["productCode"] and camera_index != session["cameraIndex"]:
                         raise ValueError("Camera is fixed for this session. Start a new session to change it.")
@@ -324,7 +352,7 @@ class ModelTrainingService:
                 raise HTTPException(status_code=404, detail="Frame image is unavailable.") from exc
             if not path.is_relative_to(self.state_root):
                 raise HTTPException(status_code=403, detail="Frame path is outside model-training storage.")
-            return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+            return FileResponse(path, media_type="image/png" if path.suffix == ".png" else "image/jpeg", headers={"Cache-Control": "no-store"})
 
         @router.put("/model-training/api/frames/{frame_id}/annotations")
         def save_annotations(

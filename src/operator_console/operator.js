@@ -1137,6 +1137,36 @@
         void redetectFrozenProductCamera(camera.cameraIndex);
       });
       actions.append(state, freeze, detect);
+      if (frozen && displayedCamera.scope === "person") {
+        const send = document.createElement("button");
+        send.className = "button";
+        send.textContent = snapshot.trainingSaved ? "Sent to training" : "Send frozen crop to training";
+        send.disabled = Boolean(snapshot.trainingSaved || snapshot.trainingSending);
+        send.onclick = async () => {
+          snapshot.trainingSending = true; send.disabled = true;
+          try {
+            const token = localStorage.getItem("modelTrainingToken") || prompt("Training token");
+            if (!token) return;
+            const active = await fetch("/model-training/api/sessions/active");
+            if (!active.ok) throw new Error("Start a model-assisted session in Model training first.");
+            const session = await active.json();
+            if (session.scenario !== "assisted_crop" || session.cameraIndex !== camera.cameraIndex)
+              throw new Error("Start a model-assisted session for camera " + (camera.cameraIndex+1) + ".");
+            const res = await fetch("/model-training/api/sessions/" + encodeURIComponent(session.sessionId) + "/captures", {
+              method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
+              body:JSON.stringify({snapshotId:snapshot.snapshotId})
+            });
+            if (!res.ok) throw new Error((await res.json()).detail || "Capture failed.");
+            snapshot.trainingSaved = true; send.textContent = "Sent to training";
+            if (app.frozenProductCameras.get(camera.cameraIndex) === snapshot) {
+              app.frozenProductCameras.delete(camera.cameraIndex);
+              renderProductRecognition(app.worldState);
+            }
+          } catch (error) { alert(error.message); }
+          finally { snapshot.trainingSending = false; send.disabled = Boolean(snapshot.trainingSaved); }
+        };
+        actions.append(send);
+      }
       heading.append(title, actions);
       card.append(heading);
 

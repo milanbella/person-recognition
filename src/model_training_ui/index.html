@@ -21,6 +21,7 @@
       <label>Session product search<input id="session-product-search" type="search" placeholder="Search product name or code"></label>
       <label>Session product<select id="session-product"></select></label>
       <label>Session camera<select id="camera"></select></label>
+      <label>Capture source<select id="session-source"><option value="other">Manual 4K capture</option><option value="assisted_crop">Model-assisted frozen person crops</option></select></label>
       <label>Collection purpose<select id="dataset-intent">
         <option value="training">Training</option>
         <option value="validation">Validation</option>
@@ -92,6 +93,7 @@
         <p id="empty-review">Capture a frame or connect to load pending review.</p>
       </div>
       <p id="frame-caption" class="caption">Draw tightly around the visible product. Drag the box to move it or a corner to resize it.</p>
+      <label id="proposal-field" hidden>Suggested box (model prediction)<select id="proposal"></select><span id="proposal-target"></span></label>
       <div class="review-actions">
         <button id="previous-frame" class="secondary" disabled>Previous</button>
         <button id="next-frame" class="secondary" disabled>Next</button>
@@ -109,15 +111,7 @@
       <pre id="export-result"></pre>
     </section>
 
-    <section class="panel cleanup-panel">
-      <div><p class="eyebrow">Destructive operations</p><h2>Clear training data</h2></div>
-      <p class="caption">Captured source files in the live-service spool are not removed.</p>
-      <div class="actions">
-        <button id="clear-session" class="danger" disabled>Clear current session</button>
-        <button id="clear-all-data" class="danger">Clear all training data</button>
-      </div>
-    </section>
   </main>
-  <script src="/model-training/assets/model-training.js?v=accent-search-1"></script>
+  <script src="/model-training/assets/model-training.js?v=safe-review-1"></script>
 </body>
 </html>

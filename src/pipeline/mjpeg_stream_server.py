@@ -77,6 +77,7 @@ class MjpegStreamServer:
         operator_state_db: Path | None = None,
         operator_runs_root: Path = Path("test-runs"),
         operator_api_token: str | None = None,
+        training_proposer: Callable[[bytes], dict] | None = None,
         operator_runtime_configuration: dict[str, object] | None = None,
         enable_person_photo_api: bool = False,
         person_photo_api_token: str | None = None,
@@ -217,8 +218,23 @@ class MjpegStreamServer:
             )
         if self.operator_store is not None:
             assert self.operator_state is not None
+            def frozen_training_crop(snapshot_id: str) -> dict:
+                import base64
+                with self._condition:
+                    entry = self._product_camera_snapshots.get(snapshot_id)
+                if entry is None:
+                    raise KeyError(snapshot_id)
+                camera, _, png = entry
+                if camera["scope"] != "person":
+                    raise ValueError("Freeze a person crop, not a full frame.")
+                return {key: camera[key] for key in (
+                    "cameraIndex", "deviceId", "rgbSequenceNumber", "observedAtUnixMilliseconds",
+                    "trackId", "cropBox"
+                )} | training_proposer(png) | {"png": base64.b64encode(png).decode("ascii")}
+
             self.app.include_router(
                 create_operator_router(
+                    frozen_training_crop=frozen_training_crop if training_proposer else None,
                     state=self.operator_state,
                     store=self.operator_store,
                     api_token=operator_api_token,

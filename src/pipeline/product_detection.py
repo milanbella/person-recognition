@@ -229,6 +229,7 @@ class YoloOnnxProductDetector:
         self.batch_size = int(batch_size)
         self.input_size = (int(input_width), int(input_height))
         self.score_threshold = score_threshold
+        self.model_name = model_path.name
         self.nms_threshold = nms_threshold
         self.class_names = parse_yolo_class_names(
             self.session.get_modelmeta().custom_metadata_map
@@ -246,6 +247,7 @@ class YoloOnnxProductDetector:
     def detect_batch(
         self,
         frames: Sequence[np.ndarray],
+        *, score_threshold: float | None = None,
     ) -> tuple[tuple[ProductDetection, ...], ...]:
         if not frames:
             return ()
@@ -269,7 +271,7 @@ class YoloOnnxProductDetector:
             boxes, scores, class_ids = decode_end_to_end_product_output(
                 outputs[0],
                 class_names=self.class_names,
-                score_threshold=self.score_threshold,
+                score_threshold=self.score_threshold if score_threshold is None else score_threshold,
                 batch_index=batch_index,
             )
             keep: list[int] = []
@@ -427,6 +429,14 @@ class ProductRecognitionWorker:
             results = tuple(self._results)
             self._results.clear()
         return results
+
+    def training_proposals(self, png: bytes) -> dict:
+        threshold = 0.10
+        crop = decode_product_crop(png)
+        with self._inference_lock:
+            detections = self.detector.detect_batch([crop], score_threshold=threshold)[0]
+        return {"model": self.detector.model_name, "threshold": threshold,
+                "proposals": product_detections_payload(detections)}
 
     def redetect_crop_image(
         self,

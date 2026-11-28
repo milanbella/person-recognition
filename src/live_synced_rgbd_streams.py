@@ -2947,7 +2947,10 @@ def main() -> None:
                     else None
                 ),
                 product_redetector=(
-                    product_worker.redetect_crop_image
+                    product_worker.redetect_crop_image if product_worker is not None else None
+                ),
+                training_proposer=(
+                    product_worker.training_proposals
                     if product_worker is not None
                     else None
                 ),
