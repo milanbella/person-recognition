@@ -1150,8 +1150,10 @@
             const active = await fetch("/model-training/api/sessions/active");
             if (!active.ok) throw new Error("Start a model-assisted session in Model training first.");
             const session = await active.json();
-            if (session.scenario !== "assisted_crop" || session.cameraIndex !== camera.cameraIndex)
-              throw new Error("Start a model-assisted session for camera " + (camera.cameraIndex+1) + ".");
+            if (session.scenario !== "assisted_crop")
+              throw new Error("Start a model-assisted session in Model training first.");
+            if (session.cameraIndex != null && session.cameraIndex !== camera.cameraIndex)
+              throw new Error("This older session is camera-specific. Start a new model-assisted session to use any camera.");
             const res = await fetch("/model-training/api/sessions/" + encodeURIComponent(session.sessionId) + "/captures", {
               method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
               body:JSON.stringify({snapshotId:snapshot.snapshotId})

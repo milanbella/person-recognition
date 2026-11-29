@@ -100,18 +100,24 @@ class ModelTrainingTests(unittest.TestCase):
         png = cv2.imencode(".png", image)[1].tobytes()
         class Live(_LiveClient):
             def frozen_crop(self, snapshot_id):
-                return dict(cameraIndex=0, deviceId="camera-a", rgbSequenceNumber=42,
+                index = 0 if snapshot_id.startswith("a") else 1
+                return dict(cameraIndex=index, deviceId=("camera-a", "camera-b")[index], rgbSequenceNumber=42,
                             observedAtUnixMilliseconds=1234, trackId=8, proposals=[],
                             model="test.onnx", threshold=.1, png=base64.b64encode(png).decode())
         service = ModelTrainingService(state_root=self.root/"lab", api_token="test", shop_id=1,
                     live_client=Live(), catalog_client=_CatalogClient(), assets_root=self.root)
         service.store.replace_products(1, _CatalogClient().products())
-        session = service.store.create_session(shop_id=1, camera_index=0, device_id="camera-a",
-                    product_code="oil-1l", scenario="assisted_crop")
+        start = _route_endpoint(service, "/model-training/api/sessions", "POST")
+        with self.assertRaises(HTTPException):
+            start({"productCode":"oil-1l", "scenario":"other"}, "Bearer test")
+        session = start({"productCode":"oil-1l", "scenario":"assisted_crop"}, "Bearer test")
+        self.assertIsNone(session["cameraIndex"])
         capture = _route_endpoint(service, "/model-training/api/sessions/{session_id}/captures", "POST")
         def collect():
             return capture(session["sessionId"], "Bearer test", {"snapshotId": "a"*32})
         frame = collect()
+        second = capture(session["sessionId"], "Bearer test", {"snapshotId": "b"*32})
+        self.assertEqual((frame["cameraNumber"], second["cameraNumber"], second["deviceId"]), (1, 2, "camera-b"))
         fid = frame["frameId"]
         self.assertEqual(collect()["frameId"], fid)
         self.assertEqual(frame["annotationStatus"], "needs_review")

@@ -94,7 +94,7 @@ function intentLabel(intent) {
 }
 
 function sessionLabel(session, exported = false) {
-  const description = session.productCode ? `${session.productName} · Camera ${session.cameraNumber} · ${session.scenario}` : `Walk ${new Date(session.startedAtUnixMilliseconds).toLocaleString()} · ${session.sessionId.slice(0, 8)}`;
+  const description = session.productCode ? `${session.productName} · ${sessionCameraLabel(session)} · ${session.scenario}` : `Walk ${new Date(session.startedAtUnixMilliseconds).toLocaleString()} · ${session.sessionId.slice(0, 8)}`;
   const base = `${intentLabel(session.datasetIntent)} · ${description}`;
   if (exported) return `${base} · ${session.exportedCount} frames · ${session.datasetVersions.join(", ")}`;
   return `${base} · ${session.pendingCount} pending · ${session.unexportedCount} ready`;
@@ -199,9 +199,18 @@ function renderSessionProducts() {
   el["session-product"].value = matches.some(item => item.code === selected) ? selected : "";
 }
 
+function sessionCameraLabel(session) {
+  return session.cameraNumber == null ? "Camera from each crop" : `Camera ${session.cameraNumber}`;
+}
+
 function selectedSessionConfig() {
-  if (!el["session-product"].value || el.camera.value === "") throw new Error("Select product and camera first.");
-  return { cameraIndex: Number(el.camera.value), productCode: el["session-product"].value, datasetIntent: el["dataset-intent"].value, scenario: el["session-source"].value };
+  const config = {productCode: el["session-product"].value, datasetIntent: el["dataset-intent"].value, scenario: el["session-source"].value};
+  if (!config.productCode) throw new Error("Select a product first.");
+  if (config.scenario !== "assisted_crop") {
+    if (el.camera.value === "") throw new Error("Select a camera first.");
+    config.cameraIndex = Number(el.camera.value);
+  }
+  return config;
 }
 
 async function createSessionFromSelection() {
@@ -222,16 +231,17 @@ async function startSession() {
   try {
     await createSessionFromSelection();
     await loadQueue();
-    status(`${intentLabel(app.session.datasetIntent)} session started. Product, camera and purpose are fixed until you stop this session.`);
+    status(`${intentLabel(app.session.datasetIntent)} session started. ${sessionCameraLabel(app.session)}.`);
   } catch (error) { status(error.message, true); }
 }
 
 function renderSession() {
   const active = app.session && app.session.status === "active";
 
-  el.camera.disabled = Boolean(active);
+  el.camera.disabled = Boolean(active && app.session.cameraIndex != null);
   el["session-source"].disabled = Boolean(active);
   if (active) el["session-source"].value = app.session.scenario === "assisted_crop" ? "assisted_crop" : "other";
+  el["camera-label"].textContent = el["session-source"].value === "assisted_crop" ? "Preview camera (not required for frozen crops)" : "Session camera";
   el["dataset-intent"].disabled = !app.connected || Boolean(active);
   if (active) {
     const intent = app.session.datasetIntent === "development" ? "training" : app.session.datasetIntent;
@@ -250,7 +260,7 @@ function renderSession() {
       el["session-product"].add(new Option(app.session.productName, app.session.productCode));
     }
     el["session-product"].value = app.session.productCode;
-    if (el.camera.value !== String(app.session.cameraIndex)) {
+    if (app.session.cameraIndex != null && el.camera.value !== String(app.session.cameraIndex)) {
       el.camera.value = String(app.session.cameraIndex); updateCamera();
     }
   }
@@ -258,7 +268,7 @@ function renderSession() {
   if (active && app.session.scenario === "assisted_crop") el.capture.disabled = true;
   el["stop-session"].disabled = !active || app.captureInFlight;
   el["session-summary"].textContent = active
-    ? `${intentLabel(app.session.datasetIntent)} / ${app.session.productName || "Legacy mixed session: stop and create a new session"} / Camera ${app.session.cameraNumber} / ${app.session.frameCount} captures`
+    ? `${intentLabel(app.session.datasetIntent)} / ${app.session.productName || "Legacy mixed session: stop and create a new session"} / ${sessionCameraLabel(app.session)} / ${app.session.frameCount} captures`
     : "No active session";
 }
 
@@ -637,12 +647,27 @@ async function advance(message, nextMode = "draw") {
   status(message);
 }
 async function exportDataset() {
+  const button = el.export;
+  if (button.disabled) return;
+  const label = button.textContent;
+  const output = el["export-result"];
+  button.disabled = true;
+  button.textContent = "Exporting reviewed frames...";
+  output.textContent = "Creating the dataset. Large exports may take several minutes.";
   try {
     const result = await api("/model-training/api/datasets", { method: "POST", headers: authHeaders() });
-    el["export-result"].textContent = JSON.stringify({ datasetVersion: result.datasetVersion, counts: result.counts, warning: result.splitWarning, path: result.path }, null, 2);
-    await refreshSessionLists();
+    output.textContent = JSON.stringify({ datasetVersion: result.datasetVersion, counts: result.counts, warning: result.splitWarning, path: result.path }, null, 2);
     status(`${result.datasetVersion} exported.`);
-  } catch (error) { status(error.message, true); }
+  } catch (error) {
+    output.textContent = `Export not confirmed: ${error.message}. Check the dataset list before retrying.`;
+    status(error.message, true);
+    return;
+  } finally {
+    button.textContent = label;
+    button.disabled = false;
+  }
+  try { await refreshSessionLists(); }
+  catch (error) { status(`Dataset exported, but session refresh failed: ${error.message}`, true); }
 }
 
 async function deleteSelectedSession() {
@@ -650,7 +675,7 @@ async function deleteSelectedSession() {
   const session = [...app.workingSessions, ...app.exportedSessions].find(item => item.sessionId === sessionId);
   if (!session || app.captureInFlight) return;
   const label = session.productCode
-    ? `${session.productName} / Camera ${session.cameraNumber}`
+    ? `${session.productName} / ${sessionCameraLabel(session)}`
     : `Legacy mixed session ${session.sessionId}`;
   if (!confirm(`Delete selected session?\n${label}\n${session.frameCount} images\nSession ID: ${sessionId}\n\nCaptures and annotations will be deleted. Exported datasets remain unchanged.`)) return;
   el["delete-selected-session"].disabled = true;
@@ -669,6 +694,7 @@ async function deleteSelectedSession() {
 
 
 el.token.value = app.token;
+el["session-source"].addEventListener("change", renderSession);
 el["delete-selected-session"].addEventListener("click", deleteSelectedSession);
 el["session-product-search"].addEventListener("input", renderSessionProducts);
 el["stop-session"].addEventListener("click", async () => {

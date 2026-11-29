@@ -153,19 +153,24 @@ class ModelTrainingService:
         ) -> dict[str, Any]:
             require_auth(authorization)
             try:
-                if not payload.get("productCode") or payload.get("cameraIndex") is None:
-                    raise ValueError("Select a product and camera before starting a session.")
-                camera_index = int(payload["cameraIndex"])
-                configured = {int(item.get("id", item.get("cameraIndex", -1))): item for item in self.live_client.cameras()}
-                camera = configured.get(camera_index)
-                if camera is None:
-                    raise ValueError(f"Unknown camera index: {camera_index}")
+                if not payload.get("productCode"):
+                    raise ValueError("Select a product before starting a session.")
+                camera_index, device_id = None, ""
+                if payload.get("scenario") != "assisted_crop":
+                    if payload.get("cameraIndex") is None:
+                        raise ValueError("Select a camera before starting a manual capture session.")
+                    camera_index = int(payload["cameraIndex"])
+                    configured = {int(item.get("id", item.get("cameraIndex", -1))): item for item in self.live_client.cameras()}
+                    camera = configured.get(camera_index)
+                    if camera is None:
+                        raise ValueError(f"Unknown camera index: {camera_index}")
+                    device_id = str(camera["deviceId"])
                 return self.store.create_session(
                     shop_id=self.shop_id,
                     product_code=payload.get("productCode") or None,
                     scenario=str(payload.get("scenario") or "other"),
                     camera_index=camera_index,
-                    device_id=str(camera["deviceId"]),
+                    device_id=device_id,
                     dataset_intent=str(payload.get("datasetIntent", "training")),
                     notes=None if payload.get("notes") is None else str(payload["notes"]),
                 )
@@ -263,7 +268,7 @@ class ModelTrainingService:
                         if not re.fullmatch("[a-f0-9]{32}", sid):
                             raise ValueError("Use Send frozen crop to training in the operator console.")
                         evidence = self.live_client.frozen_crop(sid)
-                        if (evidence["cameraIndex"], evidence["deviceId"]) != (session["cameraIndex"], session["deviceId"]):
+                        if session["cameraIndex"] is not None and (evidence["cameraIndex"], evidence["deviceId"]) != (session["cameraIndex"], session["deviceId"]):
                             raise ValueError("Frozen crop is from a different camera than the active session.")
                         request_id = "frozen:" + ":".join(str(evidence[k]) for k in
                             ("deviceId", "rgbSequenceNumber", "observedAtUnixMilliseconds", "trackId"))

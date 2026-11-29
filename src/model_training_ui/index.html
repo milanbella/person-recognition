@@ -20,7 +20,7 @@
       <label>Training token<input id="token" type="password" autocomplete="current-password"></label>
       <label>Session product search<input id="session-product-search" type="search" placeholder="Search product name or code"></label>
       <label>Session product<select id="session-product"></select></label>
-      <label>Session camera<select id="camera"></select></label>
+      <label><span id="camera-label">Session camera</span><select id="camera"></select></label>
       <label>Capture source<select id="session-source"><option value="other">Manual 4K capture</option><option value="assisted_crop">Model-assisted frozen person crops</option></select></label>
       <label>Collection purpose<select id="dataset-intent">
         <option value="training">Training</option>
@@ -108,10 +108,10 @@
       <div><p class="eyebrow">Immutable output</p><h2>YOLO dataset</h2></div>
       <button id="export" class="secondary">Export reviewed frames</button>
       <p class="field-hint">Training sessions export to train; validation sessions to val. Existing collections remain training. No automatic splitting.</p>
-      <pre id="export-result"></pre>
+      <pre id="export-result" role="status"></pre>
     </section>
 
   </main>
-  <script src="/model-training/assets/model-training.js?v=safe-review-1"></script>
+  <script src="/model-training/assets/model-training.js?v=assisted-any-camera-1"></script>
 </body>
 </html>

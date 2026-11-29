@@ -303,7 +303,7 @@ class ModelTrainingStore:
         shop_id: int,
         product_code: str | None = None,
         scenario: str = "other",
-        camera_index: int = 0,
+        camera_index: int | None = 0,
         device_id: str = "",
         dataset_intent: str = "training",
         notes: str | None = None,
@@ -311,7 +311,10 @@ class ModelTrainingStore:
         if scenario not in SESSION_SCENARIOS:
             raise ValueError(f"Unsupported scenario: {scenario}")
         dataset_intent = normalize_dataset_intent(dataset_intent)
-        if camera_index < 0:
+        if camera_index is None and scenario == "assisted_crop":
+            # Existing SQLite session columns are NOT NULL. Frames retain their real camera.
+            camera_index = -1
+        elif camera_index is None or camera_index < 0:
             raise ValueError("cameraIndex must not be negative.")
         session_id = str(uuid.uuid4())
         with self._connection() as connection:
@@ -814,8 +817,9 @@ def _session_payload(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "sessionId": row["session_id"], "shopId": row["shop_id"],
         "productCode": row["product_code"], "productName": row["product_name_snapshot"],
-        "scenario": row["scenario"], "cameraIndex": row["camera_index"],
-        "cameraNumber": row["camera_index"] + 1, "deviceId": row["device_id"],
+        "scenario": row["scenario"], "cameraIndex": row["camera_index"] if row["camera_index"] >= 0 else None,
+        "cameraNumber": row["camera_index"] + 1 if row["camera_index"] >= 0 else None,
+        "deviceId": row["device_id"] if row["camera_index"] >= 0 else None,
         "status": row["status"], "datasetIntent": normalize_dataset_intent(row["dataset_intent"]),
         "startedAtUnixMilliseconds": row["started_at_unix_ms"],
         "stoppedAtUnixMilliseconds": row["stopped_at_unix_ms"],
