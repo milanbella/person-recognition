@@ -48,6 +48,12 @@ class LiveServiceClient:
     def frozen_crop(self, snapshot_id: str) -> dict[str, Any]:
         return self.http.request("POST", "/operator/api/frozen-training-crops/" + snapshot_id)
 
+    def latest_training_crop(self, camera_index: int):
+        return self.http.request("GET", f"/operator/api/cameras/{camera_index}/hands-free-crop")
+
+    def product_observations(self):
+        return self.http.request("GET", "/product-observations/cameras")["cameras"]
+
     def capture(self, camera_index: int) -> dict[str, Any]:
         return dict(
             self.http.request(

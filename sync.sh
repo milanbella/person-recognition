@@ -3,10 +3,16 @@ set -e
 LOCAL_DIR="/c/wi/luxonis/person-recognition/"
 REMOTE_USER="root"
 REMOTE_HOST="ovie"
+if [[ $# == 1 && $1 == --tailscale ]]; then
+    REMOTE_HOST="ovie_tailscale"
+elif [[ $# != 0 ]]; then
+    echo "Usage: ./sync.sh [--tailscale]" >&2
+    exit 2
+fi
 REMOTE_DIR="/srv/system-files/person-recognition/app/"
 
 rsync -avz --delete \
-    -e 'ssh -o BatchMode=yes -i /c/wi/luxonis/ssh_root_ovie/ssh_root_ovie' \
+    -e 'ssh -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=ovie -o StrictHostKeyChecking=yes -i /c/wi/luxonis/ssh_root_ovie/ssh_root_ovie' \
     --chown=ovie:ovie \
     --exclude='models/' \
     --exclude='.git/' \

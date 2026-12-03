@@ -242,6 +242,11 @@ function renderSession() {
   el["session-source"].disabled = Boolean(active);
   if (active) el["session-source"].value = app.session.scenario === "assisted_crop" ? "assisted_crop" : "other";
   el["camera-label"].textContent = el["session-source"].value === "assisted_crop" ? "Preview camera (not required for frozen crops)" : "Session camera";
+  const assisted = el["session-source"].value === "assisted_crop" && (!active || app.session.cameraIndex == null);
+  el["hands-free"].hidden = !assisted;
+  el["hands-free"].disabled = !app.connected || app.handsFreeBusy;
+  el["hands-free-state"].hidden = !assisted || !active;
+  if (!active || app.handsFreeSid !== app.session.sessionId) displayHandsFree(null);
   el["dataset-intent"].disabled = !app.connected || Boolean(active);
   if (active) {
     const intent = app.session.datasetIntent === "development" ? "training" : app.session.datasetIntent;
@@ -315,6 +320,11 @@ async function refreshQueueState() {
   if (!app.connected || app.queueRefreshInFlight || document.visibilityState === "hidden") return;
   app.queueRefreshInFlight = true;
   try {
+    const sid = app.session?.sessionId;
+    if (sid && app.session.scenario === "assisted_crop" && !app.handsFreeBusy) {
+      const state = await api(`/model-training/api/sessions/${sid}/hands-free`);
+      if (app.session?.sessionId === sid && !app.handsFreeBusy) displayHandsFree(state);
+    }
     const previousMode = app.reviewMode;
     const previousSessionId = app.reviewSessionId;
     await refreshSessionLists();
@@ -694,6 +704,27 @@ async function deleteSelectedSession() {
 
 
 el.token.value = app.token;
+function displayHandsFree(state) {
+  app.handsFreeSid = app.session?.sessionId;
+  app.handsFreeRunning = Boolean(state?.running);
+  el["hands-free"].textContent = app.handsFreeRunning ? "Pause hands-free collection" : "Start hands-free collection";
+  const counts = Object.entries(state?.cameras || {}).map(([i, reasons]) =>
+    `Camera ${Number(i)+1}: ${Object.entries(reasons).map(([r,n]) => n+" "+r).join(", ")}`);
+  el["hands-free-state"].textContent = [app.handsFreeRunning ? "Collecting for review" : "Hands-free paused",
+    ...counts, state?.error].filter(Boolean).join(" | ");
+}
+el["hands-free"].onclick = async () => {
+  if (app.handsFreeBusy) return;
+  app.handsFreeBusy = true;
+  el["hands-free"].disabled = true;
+  try {
+    if (!app.session || app.session.status !== "active") await createSessionFromSelection();
+    const action = app.handsFreeRunning ? "pause" : "start";
+    displayHandsFree(await api(`/model-training/api/sessions/${app.session.sessionId}/hands-free/${action}`,
+      {method:"POST", headers:authHeaders()}));
+  } catch (error) { status(error.message, true); }
+  finally { app.handsFreeBusy = false; renderSession(); }
+};
 el["session-source"].addEventListener("change", renderSession);
 el["delete-selected-session"].addEventListener("click", deleteSelectedSession);
 el["session-product-search"].addEventListener("input", renderSessionProducts);

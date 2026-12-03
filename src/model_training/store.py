@@ -502,6 +502,14 @@ class ModelTrainingStore:
             row = connection.execute("SELECT frame_id FROM mt_captured_frames WHERE capture_request_id = ?", (request_id,)).fetchone()
         return self.get_frame(row[0]) if row else None
 
+    def assisted_history(self, session_id):
+        with self._connection() as connection:
+            return connection.execute(
+                "SELECT camera_index, captured_at_unix_ms, perceptual_hash, metadata_path "
+                "FROM mt_captured_frames WHERE session_id=? AND capture_request_id LIKE 'frozen:%' "
+                "ORDER BY captured_at_unix_ms", (session_id,)
+            ).fetchall()
+
     def add_frame(self, record: Mapping[str, Any]) -> dict[str, Any]:
         with self._connection() as connection:
             existing = connection.execute(

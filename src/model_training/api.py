@@ -9,6 +9,7 @@ import shutil
 import threading
 import uuid
 from collections import Counter
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -18,6 +19,7 @@ from fastapi.responses import FileResponse, Response
 from model_training.capture import CaptureRegistrar
 from model_training.clients import LiveServiceClient, ShopCatalogClient
 from model_training.exporter import YoloDatasetExporter
+from model_training.hands_free import HandsFreeCollector
 from model_training.store import ModelTrainingStore
 
 
@@ -50,9 +52,16 @@ class ModelTrainingService:
         self.store = ModelTrainingStore(self.state_root / "model_training.sqlite")
         self.registrar = CaptureRegistrar(self.state_root, self.store)
         self.exporter = YoloDatasetExporter(self.state_root, self.store)
+        self.collector = HandsFreeCollector(self)
 
     def app(self) -> FastAPI:
-        app = FastAPI(title="Person Recognition Model Training")
+        @asynccontextmanager
+        async def lifespan(app):
+            try:
+                yield
+            finally:
+                self.collector.pause()
+        app = FastAPI(title="Person Recognition Model Training", lifespan=lifespan)
         app.include_router(self.router())
         return app
 
@@ -179,11 +188,36 @@ class ModelTrainingService:
             except (RuntimeError, ValueError) as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+        @router.get("/model-training/api/sessions/{session_id}/hands-free")
+        def collection_status(session_id: str):
+            return self.collector.status(session_id)
+
+        @router.post("/model-training/api/sessions/{session_id}/hands-free/{action}")
+        def collection_control(session_id: str, action: str, authorization: str | None = Header(default=None)):
+            require_auth(authorization)
+            try:
+                with self._mutation_lock:
+                    if action == "start":
+                        self.collector.start(session_id)
+                    elif action == "pause":
+                        if self.collector.session_id == session_id:
+                            self.collector.pause()
+                    else:
+                        raise ValueError("Unknown collection action.")
+                    return self.collector.status(session_id)
+            except KeyError as exc:
+                raise HTTPException(404, "Unknown session.") from exc
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
         @router.post("/model-training/api/sessions/{session_id}/stop")
         def stop_session(session_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
             require_auth(authorization)
             try:
-                return self.store.stop_session(session_id)
+                with self._mutation_lock:
+                    if self.collector.session_id == session_id:
+                        self.collector.pause()
+                    return self.store.stop_session(session_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail="Unknown capture session.") from exc
 

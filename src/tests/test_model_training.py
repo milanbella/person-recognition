@@ -4,6 +4,8 @@ import sqlite3
 from contextlib import closing
 import tempfile
 import unittest
+import threading
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +14,7 @@ import numpy as np
 from fastapi import HTTPException, Response
 
 from model_training.api import ModelTrainingService
+from model_training.hands_free import eligible, sample_reason
 from model_training.capture import CaptureRegistrar
 from model_training.exporter import YoloDatasetExporter, _session_assignments
 from model_training.store import ModelTrainingStore
@@ -127,6 +130,71 @@ class ModelTrainingTests(unittest.TestCase):
         service.store.finalize_frame(fid, "accepted")
         result = YoloDatasetExporter(service.state_root, service.store).export()
         self.assertEqual((Path(result["path"])/"images"/"train"/(fid+".png")).read_bytes(), png)
+
+    def test_hands_free_sampling_limits(self):
+        self.assertEqual(sample_reason([{"label":"other"}, {"label":"oil"}], "oil"), "expected detected")
+        self.assertEqual(sample_reason([{"label":"other"}], "oil"), "expected missing")
+        self.assertEqual(sample_reason([], "oil"), "no detections")
+        hit = [(1000, 0, "expected detected")]
+        self.assertFalse(eligible(hit, 5999, "expected missing"))
+        self.assertTrue(eligible(hit, 6000, "no detections"))
+        self.assertFalse(eligible(hit, 30000, "expected detected"))
+        self.assertTrue(eligible(hit, 31000, "expected detected"))
+        self.assertFalse(eligible(hit*4, 99999, "expected detected"))
+        self.assertFalse(eligible(hit*20, 99999, "expected missing"))
+
+    def test_hands_free_no_visit_stays_pending_and_resume_restores_history(self):
+        service = ModelTrainingService(state_root=self.root/"lab", api_token="test", shop_id=1,
+                    live_client=_LiveClient(), catalog_client=_CatalogClient(), assets_root=self.root)
+        service.store.replace_products(1, _CatalogClient().products())
+        s = service.store.create_session(shop_id=1, product_code="oil-1l", scenario="assisted_crop", camera_index=None)
+        c = service.collector
+        with patch.object(threading.Thread, "start"):
+            c.start(s["sessionId"])
+            ts = int(time.time()*1000)
+            img = np.arange(32*32*3,dtype=np.uint8).reshape(32,32,3)
+            png = cv2.imencode(".png",img)[1].tobytes()
+            crop = dict(scope="person", cameraIndex=2, deviceId="cam-c", trackId=8, visitId=None,
+                        observedAtUnixMilliseconds=ts-7000, maxAgeMilliseconds=10000, rgbSequenceNumber=12,
+                        proposals=[], png=base64.b64encode(png).decode())
+            c._consider(s,c.cancel,ts-8000,crop)
+            c._consider(s,c.cancel,ts-8000,dict(crop,observedAtUnixMilliseconds=ts,rgbSequenceNumber=13))
+            frame = service.store.frame_for_request(f"frozen:cam-c:12:{ts-7000}:8")
+            self.assertEqual((frame["annotationStatus"],frame["cameraNumber"],frame["proposals"]),("needs_review",3,[]))
+            self.assertEqual(service.store.frame_image_path(frame["frameId"],"original").read_bytes(),png)
+            c.pause()
+            c.start(s["sessionId"])
+            self.assertEqual(c.status(s["sessionId"])["cameras"],{2:{"no detections":1}})
+            c.pause()
+            self.assertFalse(c.status(s["sessionId"])["running"])
+
+    def test_hands_free_worker_collects_without_browser_poll_or_visit(self):
+        png = cv2.imencode(".png",np.zeros((30,30,3),np.uint8))[1].tobytes()
+        wrong = [{"label":"other","score":.8,"boundingBoxInCrop":{"x1":2,"y1":4,"x2":12,"y2":18}}]
+        class Live(_LiveClient):
+            def product_observations(self):
+                return [dict(cameraIndex=1, deviceId="b", scope="person", freshness="current",
+                             candidates=wrong, observedAtUnixMilliseconds=int(time.time()*1000))]
+            def latest_training_crop(self,index):
+                return dict(cameraIndex=index,deviceId="b",scope="person",proposals=wrong,trackId=4,
+                            rgbSequenceNumber=15,maxAgeMilliseconds=5000,visitId=None,
+                            observedAtUnixMilliseconds=int(time.time()*1000),png=base64.b64encode(png).decode())
+        service = ModelTrainingService(state_root=self.root/"lab", api_token="test", shop_id=1,
+                    live_client=Live(), catalog_client=_CatalogClient(), assets_root=self.root)
+        service.store.replace_products(1, _CatalogClient().products())
+        sid = service.store.create_session(shop_id=1, product_code="oil-1l", scenario="assisted_crop",
+                                           camera_index=None)["sessionId"]
+        control = _route_endpoint(service, "/model-training/api/sessions/{session_id}/hands-free/{action}", "POST")
+        with self.assertRaises(HTTPException):
+            control(sid,"start",None)
+        control(sid,"start","Bearer test")
+        self.addCleanup(service.collector.pause)
+        deadline = time.monotonic()+5
+        while not service.collector.status(sid)["cameras"] and time.monotonic()<deadline:
+            time.sleep(.02)
+        self.assertEqual(service.collector.status(sid)["cameras"],{1:{"expected missing":1}})
+        _route_endpoint(service,"/model-training/api/sessions/{session_id}/stop","POST")(sid,"Bearer test")
+        self.assertFalse(service.collector.status(sid)["running"])
 
     def test_explicit_intents_export_without_reassigning_old_collections(self) -> None:
         registrar = CaptureRegistrar(self.root / "state", self.store)

@@ -235,6 +235,7 @@ class MjpegStreamServer:
             self.app.include_router(
                 create_operator_router(
                     frozen_training_crop=frozen_training_crop if training_proposer else None,
+                    latest_training_crop=self.latest_training_crop,
                     state=self.operator_state,
                     store=self.operator_store,
                     api_token=operator_api_token,
@@ -1015,6 +1016,21 @@ class MjpegStreamServer:
             source_image=source_image,
             requested_visit_id=visit_id,
         )
+
+    def latest_training_crop(self, camera_index: int) -> dict | None:
+        import base64
+        with self._condition:
+            evidence = self._latest_product_evidence_for_camera_locked(camera_index)
+            if not evidence:
+                return None
+            camera = evidence[0]
+            age = time.time_ns() // 1_000_000 - camera["observedAtUnixMilliseconds"]
+            if camera["scope"] != "person" or not 0 <= age <= camera["maxAgeMilliseconds"]:
+                return None
+            png = self._source_product_crop_for_payload_locked(camera, camera_index)
+            if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+                return None  # Never register an annotated JPEG fallback.
+        return {**camera, "proposals": camera["candidates"], "png": base64.b64encode(png).decode("ascii")}
 
     def create_latest_product_camera_snapshot(
         self,

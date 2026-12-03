@@ -27,6 +27,7 @@ def create_operator_router(
     product_training_capturer: Callable[[int], Mapping[str, Any]] | None = None,
     person_photo_available: bool = False,
     frozen_training_crop: Callable[[str], dict] | None = None,
+    latest_training_crop: Callable[[int], dict | None] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -148,6 +149,13 @@ def create_operator_router(
             },
         )
         return response
+
+    @router.get("/operator/api/cameras/{camera_index}/hands-free-crop")
+    def hands_free_crop(camera_index: int, authorization: str | None = Header(default=None)):
+        require_mutation_auth(authorization)
+        if latest_training_crop is None:
+            raise HTTPException(503, "Product crop collection unavailable.")
+        return latest_training_crop(camera_index)
 
     @router.post("/operator/api/frozen-training-crops/{snapshot_id}")
     def read_frozen_training_crop(snapshot_id: str, authorization: str | None = Header(default=None)):

@@ -3186,6 +3186,10 @@ def main() -> None:
                             track_id=product_result.track_id,
                         )
                         if assignment is None:
+                            if publish_result and stream_server is not None:
+                                stream_server.publish_camera_product_recognition(
+                                    product_result, max_age_seconds=args.product_result_max_age_seconds
+                                )
                             continue
                         customer_id = customer_ids_by_visit.get(assignment.visit_id)
                         if publish_result and stream_server is not None:
